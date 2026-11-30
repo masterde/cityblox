@@ -1,0 +1,8 @@
+{
+  "name": "Skyline Spark",
+  "description": "A cozy 3D isometric superhero fighting game set in a twilight neon rooftop arena with hero customization, combo multipliers, upgrades, and procedural synth audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
