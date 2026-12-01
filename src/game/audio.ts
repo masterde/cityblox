@@ -856,8 +856,6 @@ class SynthAudioEngine {
     });
   }
 
-  private lastSpeechTime = 0;
-
   public stopSpeech(): void {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -868,81 +866,122 @@ class SynthAudioEngine {
     }
   }
 
-  public speakMonsterLine(kind: string, text: string, priority = false): void {
-    if (this.muted || typeof window === 'undefined') return;
-    const nowMs = performance.now();
-    const minGap = priority ? 2100 : 3800;
-    if (nowMs - this.lastSpeechTime < minGap) return;
-    this.lastSpeechTime = nowMs;
-
-    // Synthesize a quick expressive monster vocal blip so it always feels alive
+  public playCircuitSwitch(): void {
     const ctx = this.ensureContext();
-    if (ctx && this.sfxGain) {
-      const now = ctx.currentTime;
+    if (!ctx || !this.sfxGain || this.muted) return;
+    const now = ctx.currentTime;
+    // Crisp metallic lever clank + rising emerald power-up chime
+    const clank = ctx.createOscillator();
+    const clankGain = ctx.createGain();
+    clank.type = 'square';
+    clank.frequency.setValueAtTime(190, now);
+    clank.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+    clankGain.gain.setValueAtTime(0.24, now);
+    clankGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    clank.connect(clankGain);
+    clankGain.connect(this.sfxGain);
+    clank.start(now);
+    clank.stop(now + 0.1);
+
+    [440, 587.33, 880].forEach((f, idx) => {
       const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      const baseFreq =
-        kind === 'freddy' || kind === 'catnap' || kind === 'brute'
-          ? 145
-          : kind === 'huggy' || kind === 'bonnie'
-            ? 210
-            : kind === 'mommy' || kind === 'kissy' || kind === 'chica'
-              ? 440
-              : 310;
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(baseFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.32, now + 0.08);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.88, now + 0.17);
-      const filt = ctx.createBiquadFilter();
-      filt.type = 'bandpass';
-      filt.frequency.value = baseFreq * 2.2;
-      filt.Q.value = 3.0;
-      g.gain.setValueAtTime(0.08, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
-      osc.connect(filt);
-      filt.connect(g);
-      g.connect(this.sfxGain);
-      osc.start(now);
-      osc.stop(now + 0.2);
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + 0.05 + idx * 0.05;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.18, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  public playBlastDoorOpen(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.muted) return;
+    const now = ctx.currentTime;
+
+    // Hydraulic air hiss
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.frequency.exponentialRampToValueAtTime(420, now + 0.42);
+      filter.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.26, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.46);
     }
 
-    // Real offline browser SpeechSynthesis with distinct monster voices!
-    if (!('speechSynthesis' in window)) return;
-    try {
-      const synth = window.speechSynthesis;
-      if (priority) {
-        synth.cancel();
-      } else if (synth.speaking) {
-        return;
-      }
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.volume = 0.78;
-      if (kind === 'freddy' || kind === 'brute') {
-        utter.pitch = 0.52;
-        utter.rate = 0.92;
-      } else if (kind === 'catnap') {
-        utter.pitch = 0.58;
-        utter.rate = 0.82;
-      } else if (kind === 'huggy') {
-        utter.pitch = 0.74;
-        utter.rate = 1.04;
-      } else if (kind === 'mommy' || kind === 'kissy') {
-        utter.pitch = 1.38;
-        utter.rate = 1.08;
-      } else if (kind === 'chica' || kind === 'boxy') {
-        utter.pitch = 1.32;
-        utter.rate = 1.16;
-      } else if (kind === 'foxy' || kind === 'yarnaby') {
-        utter.pitch = 0.9;
-        utter.rate = 1.18;
-      } else {
-        utter.pitch = 0.8;
-        utter.rate = 1.05;
-      }
-      synth.speak(utter);
-    } catch {
-      // ignore if speech synthesis is blocked
-    }
+    // Heavy steel door slide + thud
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sawtooth';
+    thud.frequency.setValueAtTime(115, now);
+    thud.frequency.exponentialRampToValueAtTime(42, now + 0.36);
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 320;
+    thudGain.gain.setValueAtTime(0.32, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    thud.connect(lowpass);
+    lowpass.connect(thudGain);
+    thudGain.connect(this.sfxGain);
+    thud.start(now);
+    thud.stop(now + 0.42);
+  }
+
+  public playSpeedPadBoost(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.muted) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.24);
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 2600;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  public playChaseAlarm(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.muted) return;
+    const now = ctx.currentTime;
+    [0, 0.24].forEach((offset) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now + offset);
+      osc.frequency.linearRampToValueAtTime(380, now + offset + 0.18);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.linearRampToValueAtTime(0.14, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.2);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.22);
+    });
   }
 
   public playUiTick(): void {

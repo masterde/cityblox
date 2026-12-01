@@ -2,33 +2,42 @@ import * as THREE from 'three';
 import { PowerupType } from './types';
 
 export interface ProceduralTextureSet {
-  asphaltAlbedo: THREE.CanvasTexture;
-  asphaltBump: THREE.CanvasTexture;
-  asphaltRoughness: THREE.CanvasTexture;
-  sidewalkAlbedo: THREE.CanvasTexture;
-  sidewalkBump: THREE.CanvasTexture;
-  sidewalkRoughness: THREE.CanvasTexture;
-  crosswalkRoadAlbedo: THREE.CanvasTexture;
-  brickFacadeAlbedo: THREE.CanvasTexture;
-  brickBump: THREE.CanvasTexture;
-  brickWindowEmissive: THREE.CanvasTexture;
-  concreteFacadeAlbedo: THREE.CanvasTexture;
-  concreteBump: THREE.CanvasTexture;
-  concreteWindowEmissive: THREE.CanvasTexture;
-  pastelFacadeAlbedo: THREE.CanvasTexture;
-  barkAlbedo: THREE.CanvasTexture;
-  manholeAlbedo: THREE.CanvasTexture;
+  // Playtime Co. Toy Factory PBR Textures
+  factoryConcreteAlbedo: THREE.CanvasTexture;
+  factoryConcreteBump: THREE.CanvasTexture;
+  factoryConcreteRoughness: THREE.CanvasTexture;
+  factoryLobbyTileAlbedo: THREE.CanvasTexture;
+  factoryWallAlbedo: THREE.CanvasTexture;
+  factoryWallBump: THREE.CanvasTexture;
+  conveyorBeltAlbedo: THREE.CanvasTexture;
+  toyCrateAlbedo: THREE.CanvasTexture;
+
+  // Freddy Fazbear's Family Diner PBR Textures
+  dinerCheckeredAlbedo: THREE.CanvasTexture;
+  dinerCheckeredBump: THREE.CanvasTexture;
+  dinerCheckeredRoughness: THREE.CanvasTexture;
+  dinerWallAlbedo: THREE.CanvasTexture;
+  dinerWallBump: THREE.CanvasTexture;
+  dinerCurtainAlbedo: THREE.CanvasTexture;
+  pirateCurtainAlbedo: THREE.CanvasTexture;
+  stageWoodAlbedo: THREE.CanvasTexture;
+  arcadeScreenAlbedo: THREE.CanvasTexture;
+  securityMonitorAlbedo: THREE.CanvasTexture;
+
+  // Shared Lighting, Signage & Character Textures
   lightPoolTexture: THREE.CanvasTexture;
   powerupIcons: Record<PowerupType, THREE.CanvasTexture>;
   huggyFurAlbedo: THREE.CanvasTexture;
   kissyFurAlbedo: THREE.CanvasTexture;
+  springtrapFurAlbedo: THREE.CanvasTexture;
   furBump: THREE.CanvasTexture;
   yellowMittenAlbedo: THREE.CanvasTexture;
   chicaBibTexture: THREE.CanvasTexture;
   boxyPanelTexture: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   kidFaceTexture: THREE.CanvasTexture;
-  signTextures: THREE.CanvasTexture[];
+  factorySigns: Record<'playtime' | 'gamestation' | 'makeafriend' | 'lab1006', THREE.CanvasTexture>;
+  dinerSigns: Record<'freddys' | 'piratecove' | 'arcade' | 'saferoom', THREE.CanvasTexture>;
   dispose: () => void;
 }
 
@@ -69,531 +78,459 @@ function configureDataTexture(
   return tex;
 }
 
-/**
- * Deterministic hash for crisp realistic surface noise without Math.random() flicker.
- */
 function hash2(x: number, y: number): number {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
   return n - Math.floor(n);
 }
 
 /**
- * Realistic 512x512 PBR Urban Asphalt (Albedo + Micro-Aggregate Bump + Specular Roughness Variation)
+ * 1. PLAYTIME CO. TOY FACTORY — Weathered Industrial Concrete Floor (512px PBR Albedo + Bump + Roughness)
  */
-function createRealisticAsphaltSet(maxAnisotropy: number): {
-  albedo: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-  roughness: THREE.CanvasTexture;
-} {
+function createFactoryConcreteSet(maxAnisotropy: number) {
   const size = 512;
   const aCan = document.createElement('canvas');
   const bCan = document.createElement('canvas');
   const rCan = document.createElement('canvas');
   aCan.width = bCan.width = rCan.width = size;
   aCan.height = bCan.height = rCan.height = size;
-
   const actx = aCan.getContext('2d')!;
   const bctx = bCan.getContext('2d')!;
   const rctx = rCan.getContext('2d')!;
 
-  actx.fillStyle = '#2b3038';
+  actx.fillStyle = '#4c5460';
   actx.fillRect(0, 0, size, size);
-  bctx.fillStyle = '#808080';
+  bctx.fillStyle = '#888888';
   bctx.fillRect(0, 0, size, size);
-  rctx.fillStyle = '#d4d4d4';
+  rctx.fillStyle = '#b8b8b8';
   rctx.fillRect(0, 0, size, size);
 
-  // Subtle tonal asphalt patches (weathered aggregate depth)
-  for (let i = 0; i < 36; i++) {
-    const px = hash2(i, 1.3) * size;
-    const py = hash2(i, 4.7) * size;
-    const rad = 28 + hash2(i, 8.1) * 64;
+  // Subtle concrete slab tonal variation & industrial oil/scuff patches
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const shade = Math.floor(72 + hash2(tx * 7, ty * 13) * 14);
+      actx.fillStyle = `rgb(${shade},${shade + 4},${shade + 10})`;
+      actx.fillRect(tx * 256 + 3, ty * 256 + 3, 250, 250);
+    }
+  }
+  for (let i = 0; i < 42; i++) {
+    const px = hash2(i, 2.3) * size;
+    const py = hash2(i, 9.7) * size;
+    const rad = 24 + hash2(i, 4.1) * 58;
     const g = actx.createRadialGradient(px, py, 2, px, py, rad);
-    const shade = i % 2 === 0 ? 'rgba(56,62,72,0.22)' : 'rgba(22,26,32,0.24)';
-    g.addColorStop(0, shade);
+    g.addColorStop(0, i % 2 === 0 ? 'rgba(30,35,44,0.28)' : 'rgba(110,118,130,0.2)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     actx.fillStyle = g;
     actx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
 
     const rg = rctx.createRadialGradient(px, py, 4, px, py, rad);
-    rg.addColorStop(0, i % 3 === 0 ? 'rgba(150,150,150,0.42)' : 'rgba(235,235,235,0.32)');
+    rg.addColorStop(0, i % 3 === 0 ? 'rgba(105,105,105,0.5)' : 'rgba(220,220,220,0.35)');
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     rctx.fillStyle = rg;
     rctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
   }
 
-  // Dense multi-scale stone aggregate pebbles
-  for (let i = 0; i < 9500; i++) {
-    const x = Math.floor(hash2(i, 11.7) * size);
-    const y = Math.floor(hash2(i, 23.1) * size);
-    const sz = i % 7 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
-    const bright = Math.floor(32 + hash2(i, 5.9) * 38);
-    actx.fillStyle = `rgb(${bright},${bright + 3},${bright + 7})`;
-    actx.fillRect(x, y, sz, sz);
-
-    const bv = Math.floor(90 + hash2(i, 9.3) * 140);
-    bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
-    bctx.fillRect(x, y, sz, sz);
-  }
-
-  // Subtle paved bitumen expansion seams
-  actx.strokeStyle = 'rgba(15,18,24,0.42)';
-  actx.lineWidth = 2;
-  bctx.strokeStyle = 'rgb(40,40,40)';
-  bctx.lineWidth = 2;
-  for (const sy of [128, 384]) {
-    actx.beginPath();
-    bctx.beginPath();
-    for (let x = 0; x <= size; x += 32) {
-      const jy = sy + Math.sin(x * 0.04 + sy) * 2.2;
-      if (x === 0) {
-        actx.moveTo(x, jy);
-        bctx.moveTo(x, jy);
-      } else {
-        actx.lineTo(x, jy);
-        bctx.lineTo(x, jy);
-      }
-    }
-    actx.stroke();
-    bctx.stroke();
-  }
-
-  return {
-    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 9, 9),
-    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 9, 9),
-    roughness: configureDataTexture(new THREE.CanvasTexture(rCan), maxAnisotropy, 9, 9),
-  };
-}
-
-/**
- * Realistic 512x512 Brushed Urban Concrete Sidewalk Pavers (Albedo + Bump + Roughness)
- */
-function createRealisticSidewalkSet(maxAnisotropy: number): {
-  albedo: THREE.CanvasTexture;
-  bump: THREE.CanvasTexture;
-  roughness: THREE.CanvasTexture;
-} {
-  const size = 512;
-  const aCan = document.createElement('canvas');
-  const bCan = document.createElement('canvas');
-  const rCan = document.createElement('canvas');
-  aCan.width = bCan.width = rCan.width = size;
-  aCan.height = bCan.height = rCan.height = size;
-
-  const actx = aCan.getContext('2d')!;
-  const bctx = bCan.getContext('2d')!;
-  const rctx = rCan.getContext('2d')!;
-
-  actx.fillStyle = '#9aa1aa';
-  actx.fillRect(0, 0, size, size);
-  bctx.fillStyle = '#909090';
-  bctx.fillRect(0, 0, size, size);
-  rctx.fillStyle = '#d8d8d8';
-  rctx.fillRect(0, 0, size, size);
-
-  const tiles = 4;
-  const step = size / tiles;
-
-  for (let ty = 0; ty < tiles; ty++) {
-    for (let tx = 0; tx < tiles; tx++) {
-      const h = hash2(tx * 7 + 3, ty * 13 + 5);
-      const base = Math.floor(146 + (h - 0.5) * 18);
-      actx.fillStyle = `rgb(${base + 2},${base + 3},${base + 5})`;
-      actx.fillRect(tx * step + 3, ty * step + 3, step - 6, step - 6);
-
-      // Subtle bevel edge highlight along top/left of each concrete slab
-      actx.fillStyle = 'rgba(230,236,242,0.22)';
-      actx.fillRect(tx * step + 3, ty * step + 3, step - 6, 3);
-      actx.fillRect(tx * step + 3, ty * step + 3, 3, step - 6);
-
-      // Slight roughness shift per slab
-      const rv = Math.floor(195 + h * 45);
-      rctx.fillStyle = `rgb(${rv},${rv},${rv})`;
-      rctx.fillRect(tx * step + 3, ty * step + 3, step - 6, step - 6);
-    }
-  }
-
-  // Realistic brushed concrete aggregate grain
-  for (let i = 0; i < 6400; i++) {
-    const x = Math.floor(hash2(i, 31.1) * size);
-    const y = Math.floor(hash2(i, 41.9) * size);
-    const v = Math.floor(125 + hash2(i, 17.3) * 58);
-    actx.fillStyle = `rgba(${v},${v + 2},${v + 4},0.35)`;
+  for (let i = 0; i < 7500; i++) {
+    const x = Math.floor(hash2(i, 19.3) * size);
+    const y = Math.floor(hash2(i, 29.1) * size);
+    const v = Math.floor(54 + hash2(i, 5.1) * 44);
+    actx.fillStyle = `rgba(${v},${v + 3},${v + 7},0.45)`;
     actx.fillRect(x, y, 2, 2);
-
-    const bv = Math.floor(110 + hash2(i, 19.7) * 70);
+    const bv = Math.floor(96 + hash2(i, 8.3) * 110);
     bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
     bctx.fillRect(x, y, 2, 2);
   }
 
-  // Deep crisp concrete expansion joints
-  actx.strokeStyle = '#646b75';
+  // Deep concrete slab seams
+  actx.strokeStyle = '#252a33';
   actx.lineWidth = 4;
-  bctx.strokeStyle = '#242424';
+  bctx.strokeStyle = '#222222';
   bctx.lineWidth = 5;
-  for (let i = 0; i <= tiles; i++) {
-    const p = i * step;
+  for (const p of [0, 256, 512]) {
     actx.beginPath();
     actx.moveTo(p, 0);
     actx.lineTo(p, size);
-    actx.stroke();
-    actx.beginPath();
     actx.moveTo(0, p);
     actx.lineTo(size, p);
     actx.stroke();
-
     bctx.beginPath();
     bctx.moveTo(p, 0);
     bctx.lineTo(p, size);
-    bctx.stroke();
-    bctx.beginPath();
     bctx.moveTo(0, p);
     bctx.lineTo(size, p);
     bctx.stroke();
   }
 
   return {
-    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 6, 6),
-    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 6, 6),
-    roughness: configureDataTexture(new THREE.CanvasTexture(rCan), maxAnisotropy, 6, 6),
+    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 10, 10),
+    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 10, 10),
+    roughness: configureDataTexture(new THREE.CanvasTexture(rCan), maxAnisotropy, 10, 10),
   };
 }
 
 /**
- * Realistic 512x512 2-Lane Urban Avenue Tarmac with Tire Track Wear, Yellow Double Lines & Gutter Shading
+ * 2. PLAYTIME CO. — Colorful Lobby Tiles (Iconic Playtime Co. Primary-Color Checkered Vinyl)
  */
-function createRealisticRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
+function createFactoryLobbyTile(maxAnisotropy: number): THREE.CanvasTexture {
   const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#272c34';
-  ctx.fillRect(0, 0, size, size);
-
-  // Darker tire-track wear bands down both driving lanes
-  for (const laneX of [135, 377]) {
-    for (const wheelOff of [-36, 36]) {
-      const grad = ctx.createLinearGradient(laneX + wheelOff - 24, 0, laneX + wheelOff + 24, 0);
-      grad.addColorStop(0, 'rgba(14,17,22,0)');
-      grad.addColorStop(0.5, 'rgba(14,17,22,0.28)');
-      grad.addColorStop(1, 'rgba(14,17,22,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(laneX + wheelOff - 24, 0, 48, size);
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const step = 64;
+  const colors = ['#d6dde6', '#2563eb', '#e11d48', '#eab308', '#16a34a'];
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const isAccent = (x + y) % 4 === 0;
+      ctx.fillStyle = isAccent ? colors[1 + ((x * 3 + y) % 4)] : (x + y) % 2 === 0 ? '#cdd5df' : '#aeb8c6';
+      ctx.fillRect(x * step + 2, y * step + 2, step - 4, step - 4);
+      ctx.strokeStyle = 'rgba(20,28,40,0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x * step, y * step, step, step);
     }
   }
-
-  // Asphalt mineral aggregate grain
-  for (let i = 0; i < 6500; i++) {
-    const x = Math.floor(hash2(i, 7.3) * size);
-    const y = Math.floor(hash2(i, 15.1) * size);
-    const v = Math.floor(28 + hash2(i, 3.7) * 34);
-    ctx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+  // Subtle worn scuffing so it feels realistic and lived-in
+  for (let i = 0; i < 2400; i++) {
+    const x = Math.floor(hash2(i, 3.1) * size);
+    const y = Math.floor(hash2(i, 7.9) * size);
+    ctx.fillStyle = 'rgba(20,24,32,0.14)';
     ctx.fillRect(x, y, 2, 2);
   }
-
-  // Gutter curb shadow along road edges
-  const leftEdge = ctx.createLinearGradient(0, 0, 26, 0);
-  leftEdge.addColorStop(0, 'rgba(10,12,16,0.52)');
-  leftEdge.addColorStop(1, 'rgba(10,12,16,0)');
-  ctx.fillStyle = leftEdge;
-  ctx.fillRect(0, 0, 26, size);
-
-  const rightEdge = ctx.createLinearGradient(size - 26, 0, size, 0);
-  rightEdge.addColorStop(0, 'rgba(10,12,16,0)');
-  rightEdge.addColorStop(1, 'rgba(10,12,16,0.52)');
-  ctx.fillStyle = rightEdge;
-  ctx.fillRect(size - 26, 0, 26, size);
-
-  // Realistic slightly worn thermoplastic double yellow centerline
-  ctx.fillStyle = '#e5b82e';
-  ctx.fillRect(size / 2 - 13, 0, 9, size);
-  ctx.fillRect(size / 2 + 4, 0, 9, size);
-
-  // White shoulder lane markings
-  ctx.fillStyle = '#d7dee6';
-  ctx.fillRect(18, 0, 8, size);
-  ctx.fillRect(size - 26, 0, 8, size);
-
-  // Micro asphalt speckles over paint so markings sit organically in tarmac
-  ctx.fillStyle = 'rgba(35,40,48,0.34)';
-  for (let i = 0; i < 320; i++) {
-    const y = Math.floor(hash2(i, 61.3) * size);
-    const x = size / 2 - 14 + Math.floor(hash2(i, 67.1) * 28);
-    ctx.fillRect(x, y, 2, 2);
-  }
-
-  return configureColorTexture(new THREE.CanvasTexture(canvas), maxAnisotropy, 1, 8);
+  return configureColorTexture(new THREE.CanvasTexture(c), maxAnisotropy, 3, 3);
 }
 
 /**
- * Realistic 512x512 Urban Architectural Facades (Red Brick, Architectural Concrete, Warm Stucco)
- * with Matching Mortar/Seam Bump Maps & Realistic Warm-Lit Window Emissive Masks
+ * 3. PLAYTIME CO. — Industrial Factory Wall Panels + Hazard Stripe Baseboard
  */
-function createRealisticBuildingTextures(maxAnisotropy: number): {
-  brickAlbedo: THREE.CanvasTexture;
-  brickBump: THREE.CanvasTexture;
-  brickEmissive: THREE.CanvasTexture;
-  concreteAlbedo: THREE.CanvasTexture;
-  concreteBump: THREE.CanvasTexture;
-  concreteEmissive: THREE.CanvasTexture;
-  pastelAlbedo: THREE.CanvasTexture;
-} {
-  const w = 512;
-  const h = 512;
+function createFactoryWallSet(maxAnisotropy: number) {
+  const size = 512;
+  const aCan = document.createElement('canvas');
+  const bCan = document.createElement('canvas');
+  aCan.width = bCan.width = size;
+  aCan.height = bCan.height = size;
+  const actx = aCan.getContext('2d')!;
+  const bctx = bCan.getContext('2d')!;
 
-  const makeFacade = (
-    kind: 'brick' | 'concrete' | 'stucco',
-    cols: number,
-    rows: number,
-  ) => {
-    const aCan = document.createElement('canvas');
-    const bCan = document.createElement('canvas');
-    const eCan = document.createElement('canvas');
-    aCan.width = bCan.width = eCan.width = w;
-    aCan.height = bCan.height = eCan.height = h;
-    const actx = aCan.getContext('2d')!;
-    const bctx = bCan.getContext('2d')!;
-    const ectx = eCan.getContext('2d')!;
+  actx.fillStyle = '#3c495c';
+  actx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#909090';
+  bctx.fillRect(0, 0, size, size);
 
-    ectx.fillStyle = '#000000';
-    ectx.fillRect(0, 0, w, h);
+  // Corrugated steel wall ribs
+  for (let x = 0; x < size; x += 32) {
+    actx.fillStyle = 'rgba(255,255,255,0.06)';
+    actx.fillRect(x, 0, 12, size - 96);
+    actx.fillStyle = 'rgba(10,14,22,0.22)';
+    actx.fillRect(x + 12, 0, 6, size - 96);
 
-    if (kind === 'brick') {
-      // Mortar base
-      actx.fillStyle = '#736c66';
-      actx.fillRect(0, 0, w, h);
-      bctx.fillStyle = '#383838';
-      bctx.fillRect(0, 0, w, h);
+    bctx.fillStyle = '#c8c8c8';
+    bctx.fillRect(x, 0, 12, size - 96);
+    bctx.fillStyle = '#404040';
+    bctx.fillRect(x + 12, 0, 6, size - 96);
+  }
 
-      const bh = 16;
-      const bw = 36;
-      for (let r = 0; r < h / bh; r++) {
-        const off = (r % 2) * (bw / 2);
-        for (let c = -1; c < w / bw + 1; c++) {
-          const rnd = hash2(c * 13 + 2, r * 19 + 7);
-          const rr = Math.floor(132 + rnd * 38);
-          const gg = Math.floor(62 + rnd * 22);
-          const bb = Math.floor(48 + rnd * 18);
-          actx.fillStyle = `rgb(${rr},${gg},${bb})`;
-          actx.fillRect(c * bw + off + 2, r * bh + 2, bw - 3, bh - 3);
+  // Painted Playtime Co. teal & yellow wall stripes
+  actx.fillStyle = '#0ea5e9';
+  actx.fillRect(0, 175, size, 26);
+  actx.fillStyle = '#ec4899';
+  actx.fillRect(0, 206, size, 16);
 
-          const bv = Math.floor(165 + rnd * 55);
-          bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
-          bctx.fillRect(c * bw + off + 2, r * bh + 2, bw - 3, bh - 3);
-        }
-      }
-    } else if (kind === 'concrete') {
-      actx.fillStyle = '#7d8590';
-      actx.fillRect(0, 0, w, h);
-      bctx.fillStyle = '#9a9a9a';
-      bctx.fillRect(0, 0, w, h);
-
-      // Architectural precast concrete panels + subtle rain streaks
-      const panelH = h / rows;
-      for (let r = 0; r < rows; r++) {
-        const shade = Math.floor(118 + hash2(r, 4.1) * 20);
-        actx.fillStyle = `rgb(${shade},${shade + 4},${shade + 9})`;
-        actx.fillRect(0, r * panelH + 3, w, panelH - 5);
-
-        actx.fillStyle = 'rgba(42,48,58,0.45)';
-        actx.fillRect(0, r * panelH, w, 4);
-        bctx.fillStyle = '#303030';
-        bctx.fillRect(0, r * panelH, w, 4);
-      }
-
-      for (let i = 0; i < 3200; i++) {
-        const x = Math.floor(hash2(i, 91.1) * w);
-        const y = Math.floor(hash2(i, 37.3) * h);
-        const v = Math.floor(105 + hash2(i, 12.7) * 45);
-        actx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.28)`;
-        actx.fillRect(x, y, 2, 2);
-      }
-    } else {
-      // Warm sandstone/teal urban plaster masonry
-      actx.fillStyle = '#4c6d82';
-      actx.fillRect(0, 0, w, h);
-      bctx.fillStyle = '#929292';
-      bctx.fillRect(0, 0, w, h);
-      const panelH = h / rows;
-      for (let r = 0; r < rows; r++) {
-        actx.fillStyle = 'rgba(255,255,255,0.12)';
-        actx.fillRect(0, r * panelH, w, 5);
-        actx.fillStyle = 'rgba(20,30,42,0.22)';
-        actx.fillRect(0, r * panelH + 5, w, 3);
-      }
-      for (let i = 0; i < 2400; i++) {
-        const x = Math.floor(hash2(i, 14.3) * w);
-        const y = Math.floor(hash2(i, 29.7) * h);
-        actx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
-        actx.fillRect(x, y, 2, 2);
-      }
-    }
-
-    // Realistic Recessed Multi-Pane Architectural Windows with Sills, Ledges & Reflections
-    const cellW = w / cols;
-    const cellH = h / rows;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const wx = Math.floor(c * cellW + 24);
-        const wy = Math.floor(r * cellH + 18);
-        const ww = Math.floor(cellW - 48);
-        const wh = Math.floor(cellH - 36);
-
-        // Deep lintel & stone sill
-        actx.fillStyle = '#333a45';
-        actx.fillRect(wx - 5, wy - 6, ww + 10, wh + 10);
-        actx.fillStyle = '#b9c0c9';
-        actx.fillRect(wx - 7, wy + wh + 3, ww + 14, 7);
-        actx.fillStyle = 'rgba(15,20,28,0.45)';
-        actx.fillRect(wx - 7, wy + wh + 10, ww + 14, 5);
-
-        bctx.fillStyle = '#202020';
-        bctx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
-        bctx.fillStyle = '#e5e5e5';
-        bctx.fillRect(wx - 7, wy + wh + 3, ww + 14, 7);
-
-        // Realistic dark reflective architectural glass gradient
-        const g = actx.createLinearGradient(wx, wy, wx + ww, wy + wh);
-        g.addColorStop(0, '#365570');
-        g.addColorStop(0.45, '#1e3347');
-        g.addColorStop(1, '#12202e');
-        actx.fillStyle = g;
-        actx.fillRect(wx, wy, ww, wh);
-
-        // Subtle interior curtain/blind silhouette
-        actx.fillStyle = 'rgba(195,212,230,0.12)';
-        actx.fillRect(wx + 2, wy + 2, ww - 4, wh * 0.35);
-
-        // Diagonal crisp sky specular reflection
-        actx.fillStyle = 'rgba(190,225,255,0.22)';
-        actx.beginPath();
-        actx.moveTo(wx + 2, wy + 2);
-        actx.lineTo(wx + ww * 0.62, wy + 2);
-        actx.lineTo(wx + 2, wy + wh * 0.58);
-        actx.closePath();
-        actx.fill();
-
-        // Window mullion bars (cross-pane detail)
-        actx.fillStyle = '#2b323d';
-        actx.fillRect(wx + Math.floor(ww / 2) - 2, wy, 4, wh);
-        actx.fillRect(wx, wy + Math.floor(wh * 0.52), ww, 4);
-
-        // Warm realistic interior glow mask for Twilight/Night Horror levels
-        const lit = (r * 7 + c * 11 + (kind === 'brick' ? 1 : 0)) % 5 !== 0;
-        if (lit) {
-          const eg = ectx.createLinearGradient(wx, wy, wx, wy + wh);
-          const warmA = (r + c) % 3 === 0 ? '#ffd27a' : '#ffbd59';
-          const warmB = (r + c) % 3 === 0 ? '#d98c36' : '#c97828';
-          eg.addColorStop(0, warmA);
-          eg.addColorStop(1, warmB);
-          ectx.fillStyle = eg;
-          ectx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
-          // Mullion silhouettes over glow
-          ectx.fillStyle = '#000000';
-          ectx.fillRect(wx + Math.floor(ww / 2) - 2, wy, 4, wh);
-          ectx.fillRect(wx, wy + Math.floor(wh * 0.52), ww, 4);
-        }
-      }
-    }
-
-    return {
-      albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 1, 1),
-      bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 1, 1),
-      emissive: configureColorTexture(new THREE.CanvasTexture(eCan), maxAnisotropy, 1, 1),
-    };
-  };
-
-  const brick = makeFacade('brick', 3, 4);
-  const concrete = makeFacade('concrete', 4, 5);
-  const stucco = makeFacade('stucco', 3, 4);
+  // Concrete dado base + yellow/black industrial hazard stripe along floor edge
+  actx.fillStyle = '#2d3440';
+  actx.fillRect(0, size - 96, size, 96);
+  actx.fillStyle = '#eab308';
+  actx.fillRect(0, size - 96, size, 28);
+  actx.fillStyle = '#14171f';
+  for (let sx = -64; sx < size + 64; sx += 44) {
+    actx.beginPath();
+    actx.moveTo(sx, size - 96);
+    actx.lineTo(sx + 22, size - 96);
+    actx.lineTo(sx + 6, size - 68);
+    actx.lineTo(sx - 16, size - 68);
+    actx.closePath();
+    actx.fill();
+  }
 
   return {
-    brickAlbedo: brick.albedo,
-    brickBump: brick.bump,
-    brickEmissive: brick.emissive,
-    concreteAlbedo: concrete.albedo,
-    concreteBump: concrete.bump,
-    concreteEmissive: concrete.emissive,
-    pastelAlbedo: stucco.albedo,
+    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 6, 1),
+    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 6, 1),
   };
 }
 
 /**
- * Realistic Organic Tree Bark Texture
+ * 4. PLAYTIME CO. — Conveyor Belt & Wooden Toy Shipping Crate Textures
  */
-function createBarkTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#4e3828';
-  ctx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 420; i++) {
-    const x = Math.floor(hash2(i, 3.1) * size);
-    const y = Math.floor(hash2(i, 8.7) * size);
-    const h = 24 + Math.floor(hash2(i, 12.1) * 48);
-    ctx.fillStyle = i % 3 === 0 ? '#362418' : i % 2 === 0 ? '#634834' : '#453022';
-    ctx.fillRect(x, y, 3, h);
+function createConveyorAndCrateTextures(maxAnisotropy: number) {
+  const c1 = document.createElement('canvas');
+  c1.width = 256;
+  c1.height = 256;
+  const ctx1 = c1.getContext('2d')!;
+  ctx1.fillStyle = '#1e222b';
+  ctx1.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    ctx1.fillStyle = '#333b49';
+    ctx1.fillRect(10, y + 6, 236, 12);
+    ctx1.fillStyle = '#eab308';
+    ctx1.fillRect(4, y, 8, 28);
+    ctx1.fillRect(244, y, 8, 28);
   }
-  return configureColorTexture(new THREE.CanvasTexture(c), maxAnisotropy, 2, 2);
+
+  const c2 = document.createElement('canvas');
+  c2.width = 256;
+  c2.height = 256;
+  const ctx2 = c2.getContext('2d')!;
+  ctx2.fillStyle = '#9a6b3d';
+  ctx2.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 42) {
+    ctx2.strokeStyle = '#5c3b1e';
+    ctx2.lineWidth = 4;
+    ctx2.beginPath();
+    ctx2.moveTo(0, y);
+    ctx2.lineTo(256, y);
+    ctx2.stroke();
+  }
+  ctx2.strokeStyle = '#6f4824';
+  ctx2.lineWidth = 22;
+  ctx2.strokeRect(11, 11, 234, 234);
+  ctx2.fillStyle = '#1e3a8a';
+  ctx2.fillRect(48, 92, 160, 72);
+  ctx2.fillStyle = '#facc15';
+  ctx2.font = '800 22px "Outfit", sans-serif';
+  ctx2.textAlign = 'center';
+  ctx2.textBaseline = 'middle';
+  ctx2.fillText('PLAYTIME CO.', 128, 128);
+
+  return {
+    conveyor: configureColorTexture(new THREE.CanvasTexture(c1), maxAnisotropy, 1, 5),
+    crate: configureColorTexture(new THREE.CanvasTexture(c2), maxAnisotropy),
+  };
 }
 
 /**
- * Cast-Iron Urban Manhole Cover Texture
+ * 5. FREDDY FAZBEAR'S FAMILY DINER — Iconic Black & White Checkered Pizzeria Floor (512px PBR!)
  */
-function createManholeTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
+function createDinerCheckeredSet(maxAnisotropy: number) {
+  const size = 512;
+  const aCan = document.createElement('canvas');
+  const bCan = document.createElement('canvas');
+  const rCan = document.createElement('canvas');
+  aCan.width = bCan.width = rCan.width = size;
+  aCan.height = bCan.height = rCan.height = size;
+  const actx = aCan.getContext('2d')!;
+  const bctx = bCan.getContext('2d')!;
+  const rctx = rCan.getContext('2d')!;
 
-  ctx.fillStyle = '#333942';
-  ctx.beginPath();
-  ctx.arc(128, 128, 122, 0, Math.PI * 2);
-  ctx.fill();
+  const tiles = 8;
+  const step = size / tiles;
+  actx.fillStyle = '#1b1d24';
+  actx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#282828';
+  bctx.fillRect(0, 0, size, size);
+  rctx.fillStyle = '#909090';
+  rctx.fillRect(0, 0, size, size);
 
-  ctx.strokeStyle = '#1f242b';
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(128, 128, 112, 0, Math.PI * 2);
-  ctx.stroke();
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const isWhite = (tx + ty) % 2 === 0;
+      const jitter = (hash2(tx * 5, ty * 11) - 0.5) * 14;
+      if (isWhite) {
+        const v = Math.floor(214 + jitter);
+        actx.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+      } else {
+        const v = Math.floor(28 + jitter * 0.5);
+        actx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+      }
+      actx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
 
-  ctx.strokeStyle = '#4c5460';
-  ctx.lineWidth = 5;
-  for (const r of [84, 54, 24]) {
-    ctx.beginPath();
-    ctx.arc(128, 128, r, 0, Math.PI * 2);
-    ctx.stroke();
+      bctx.fillStyle = '#d4d4d4';
+      bctx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
+
+      // Glossy linoleum tile reflections with slightly worn matte scuffs
+      const rv = Math.floor((isWhite ? 92 : 76) + hash2(tx * 3, ty * 7) * 38);
+      rctx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rctx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
+    }
   }
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(128 + Math.cos(a) * 26, 128 + Math.sin(a) * 26);
-    ctx.lineTo(128 + Math.cos(a) * 106, 128 + Math.sin(a) * 106);
-    ctx.stroke();
+
+  // Realistic diner floor scuffing & subtle grime
+  for (let i = 0; i < 3600; i++) {
+    const x = Math.floor(hash2(i, 13.7) * size);
+    const y = Math.floor(hash2(i, 41.3) * size);
+    actx.fillStyle = i % 2 === 0 ? 'rgba(18,16,22,0.12)' : 'rgba(255,244,220,0.06)';
+    actx.fillRect(x, y, 2, 2);
   }
-  return configureColorTexture(new THREE.CanvasTexture(c), maxAnisotropy);
+
+  return {
+    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 11, 11),
+    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 11, 11),
+    roughness: configureDataTexture(new THREE.CanvasTexture(rCan), maxAnisotropy, 11, 11),
+  };
 }
 
 /**
- * Soft Radial Warm Streetlamp Light Pool Texture (replaces hard circular discs!)
+ * 6. FREDDY FAZBEAR'S FAMILY DINER — Iconic Pizzeria Wallpaper (Red/White/Black Checkered Mid-Stripe + Dark Wainscoting)
  */
+function createDinerWallSet(maxAnisotropy: number) {
+  const size = 512;
+  const aCan = document.createElement('canvas');
+  const bCan = document.createElement('canvas');
+  aCan.width = bCan.width = size;
+  aCan.height = bCan.height = size;
+  const actx = aCan.getContext('2d')!;
+  const bctx = bCan.getContext('2d')!;
+
+  // Upper dim charcoal-grey pizzeria plaster wall
+  actx.fillStyle = '#383846';
+  actx.fillRect(0, 0, size, size);
+  bctx.fillStyle = '#888888';
+  bctx.fillRect(0, 0, size, size);
+
+  // Subtle vertical painted stripes above trim
+  for (let x = 0; x < size; x += 32) {
+    actx.fillStyle = 'rgba(255,255,255,0.03)';
+    actx.fillRect(x, 0, 16, 260);
+  }
+
+  // Iconic Freddy's Red + Black/White Checkered Wall Trim Band!
+  actx.fillStyle = '#991b1b';
+  actx.fillRect(0, 256, size, 16);
+  const sq = 24;
+  for (let row = 0; row < 2; row++) {
+    for (let x = 0; x < size; x += sq) {
+      actx.fillStyle = ((x / sq + row) % 2 === 0) ? '#e5e7eb' : '#111318';
+      actx.fillRect(x, 272 + row * sq, sq, sq);
+    }
+  }
+  actx.fillStyle = '#991b1b';
+  actx.fillRect(0, 320, size, 16);
+
+  // Lower dark wood wainscoting panels
+  actx.fillStyle = '#2a1d17';
+  actx.fillRect(0, 336, size, 176);
+  bctx.fillStyle = '#606060';
+  bctx.fillRect(0, 336, size, 176);
+  for (let x = 16; x < size; x += 128) {
+    actx.strokeStyle = '#473024';
+    actx.lineWidth = 6;
+    actx.strokeRect(x, 356, 96, 132);
+    bctx.strokeStyle = '#c8c8c8';
+    bctx.lineWidth = 6;
+    bctx.strokeRect(x, 356, 96, 132);
+  }
+
+  return {
+    albedo: configureColorTexture(new THREE.CanvasTexture(aCan), maxAnisotropy, 6, 1),
+    bump: configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 6, 1),
+  };
+}
+
+/**
+ * 7. FREDDY'S — Velvet Stage Curtain, Pirate Cove Starry Curtain, Stage Wood, Arcade & CCTV Monitors
+ */
+function createDinerPropsTextures(maxAnisotropy: number) {
+  // Deep crimson pleated velvet stage curtain
+  const c1 = document.createElement('canvas');
+  c1.width = 256;
+  c1.height = 256;
+  const ctx1 = c1.getContext('2d')!;
+  for (let x = 0; x < 256; x += 32) {
+    const g = ctx1.createLinearGradient(x, 0, x + 32, 0);
+    g.addColorStop(0, '#4c0913');
+    g.addColorStop(0.45, '#9f1239');
+    g.addColorStop(1, '#3b0710');
+    ctx1.fillStyle = g;
+    ctx1.fillRect(x, 0, 32, 256);
+  }
+
+  // Purple starry Pirate Cove curtain
+  const c2 = document.createElement('canvas');
+  c2.width = 256;
+  c2.height = 256;
+  const ctx2 = c2.getContext('2d')!;
+  for (let x = 0; x < 256; x += 32) {
+    const g = ctx2.createLinearGradient(x, 0, x + 32, 0);
+    g.addColorStop(0, '#241046');
+    g.addColorStop(0.5, '#581c87');
+    g.addColorStop(1, '#1d0b38');
+    ctx2.fillStyle = g;
+    ctx2.fillRect(x, 0, 32, 256);
+  }
+  ctx2.fillStyle = '#fde047';
+  for (let i = 0; i < 28; i++) {
+    const sx = (i * 47 + 19) % 240 + 8;
+    const sy = (i * 73 + 23) % 240 + 8;
+    ctx2.beginPath();
+    ctx2.arc(sx, sy, i % 3 === 0 ? 4.5 : 2.5, 0, Math.PI * 2);
+    ctx2.fill();
+  }
+
+  // Polished warm Show Stage hardwood planks
+  const c3 = document.createElement('canvas');
+  c3.width = 256;
+  c3.height = 256;
+  const ctx3 = c3.getContext('2d')!;
+  ctx3.fillStyle = '#5c3820';
+  ctx3.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    ctx3.fillStyle = y % 64 === 0 ? '#6b4226' : '#54321c';
+    ctx3.fillRect(0, y + 2, 256, 28);
+  }
+
+  // Retro glowing Arcade cabinet screen
+  const c4 = document.createElement('canvas');
+  c4.width = 128;
+  c4.height = 128;
+  const ctx4 = c4.getContext('2d')!;
+  ctx4.fillStyle = '#070b1a';
+  ctx4.fillRect(0, 0, 128, 128);
+  ctx4.strokeStyle = '#38bdf8';
+  ctx4.lineWidth = 4;
+  ctx4.strokeRect(8, 8, 112, 112);
+  ctx4.fillStyle = '#facc15';
+  ctx4.fillRect(24, 30, 18, 18);
+  ctx4.fillStyle = '#ec4899';
+  ctx4.fillRect(82, 42, 18, 18);
+  ctx4.fillStyle = '#4ee2c0';
+  ctx4.fillRect(46, 86, 36, 10);
+
+  // Security Office glowing green CCTV monitor screen
+  const c5 = document.createElement('canvas');
+  c5.width = 128;
+  c5.height = 128;
+  const ctx5 = c5.getContext('2d')!;
+  ctx5.fillStyle = '#091a12';
+  ctx5.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 6) {
+    ctx5.fillStyle = 'rgba(74, 222, 128, 0.16)';
+    ctx5.fillRect(0, y, 128, 2);
+  }
+  ctx5.fillStyle = '#4ade80';
+  ctx5.font = '700 18px monospace';
+  ctx5.fillText('CAM 01', 20, 34);
+  ctx5.fillStyle = '#ef4444';
+  ctx5.beginPath();
+  ctx5.arc(102, 28, 6, 0, Math.PI * 2);
+  ctx5.fill();
+
+  return {
+    curtain: configureColorTexture(new THREE.CanvasTexture(c1), maxAnisotropy, 2, 1),
+    pirateCurtain: configureColorTexture(new THREE.CanvasTexture(c2), maxAnisotropy, 2, 1),
+    stageWood: configureColorTexture(new THREE.CanvasTexture(c3), maxAnisotropy, 3, 2),
+    arcadeScreen: configureColorTexture(new THREE.CanvasTexture(c4), maxAnisotropy),
+    securityMonitor: configureColorTexture(new THREE.CanvasTexture(c5), maxAnisotropy),
+  };
+}
+
 function createLightPoolTexture(): THREE.CanvasTexture {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 126);
-  grad.addColorStop(0, 'rgba(255, 212, 138, 0.72)');
-  grad.addColorStop(0.45, 'rgba(255, 184, 92, 0.28)');
-  grad.addColorStop(0.8, 'rgba(255, 158, 66, 0.08)');
-  grad.addColorStop(1, 'rgba(255, 158, 66, 0)');
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 126);
+  grad.addColorStop(0, 'rgba(255, 224, 166, 0.72)');
+  grad.addColorStop(0.48, 'rgba(255, 196, 120, 0.28)');
+  grad.addColorStop(0.82, 'rgba(255, 168, 86, 0.08)');
+  grad.addColorStop(1, 'rgba(255, 168, 86, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -602,10 +539,6 @@ function createLightPoolTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Crisp 256x256 Procedural Powerup Icon Badge Textures for Floating 3D World Sprites!
- * Makes every street powerup instantly recognizable from across the street with zero text.
- */
 function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, THREE.CanvasTexture> {
   const buildBadge = (
     bgHex: string,
@@ -619,20 +552,17 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, size, size);
 
-    // Outer glow halo
     const glow = ctx.createRadialGradient(128, 128, 84, 128, 128, 126);
     glow.addColorStop(0, rimHex);
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, size, size);
 
-    // Solid circular badge background
     ctx.fillStyle = bgHex;
     ctx.beginPath();
     ctx.arc(128, 128, 96, 0, Math.PI * 2);
     ctx.fill();
 
-    // High-contrast outer & inner rims
     ctx.strokeStyle = rimHex;
     ctx.lineWidth = 13;
     ctx.beginPath();
@@ -646,15 +576,12 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.stroke();
 
     drawSymbol(ctx);
-
     return configureColorTexture(new THREE.CanvasTexture(c), maxAnisotropy);
   };
 
-  // 1. SUPER MUSCLES — Bold Flexed Superhero Bicep
   const muscles = buildBadge('#2d1608', '#ff9e44', (ctx) => {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Power spark bursts
     ctx.strokeStyle = '#fde047';
     ctx.lineWidth = 9;
     ctx.beginPath();
@@ -666,7 +593,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.lineTo(128, 70);
     ctx.stroke();
 
-    // Flexed arm silhouette
     ctx.fillStyle = '#fb923c';
     ctx.strokeStyle = '#fff7ed';
     ctx.lineWidth = 9;
@@ -682,7 +608,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Clenched fist
     ctx.fillStyle = '#fdba74';
     ctx.beginPath();
     ctx.arc(98, 96, 24, 0, Math.PI * 2);
@@ -690,7 +615,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.stroke();
   });
 
-  // 2. SUPER FLIGHT — Soaring Wings + Upward Jet Arrow
   const flight = buildBadge('#082624', '#4ee2c0', (ctx) => {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -698,7 +622,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.strokeStyle = '#f0fdfa';
     ctx.lineWidth = 8;
 
-    // Left Wing
     ctx.beginPath();
     ctx.moveTo(118, 142);
     ctx.lineTo(52, 82);
@@ -710,7 +633,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Right Wing
     ctx.beginPath();
     ctx.moveTo(138, 142);
     ctx.lineTo(204, 82);
@@ -722,7 +644,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Upward Rocket Arrow
     ctx.fillStyle = '#fde047';
     ctx.beginPath();
     ctx.moveTo(128, 56);
@@ -737,10 +658,8 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.stroke();
   });
 
-  // 3. PLASMA LIGHTSABER — Glowing Diagonal Energy Blade & Hilt
   const lightsaber = buildBadge('#071c33', '#38bdf8', (ctx) => {
     ctx.lineCap = 'round';
-    // Outer glow
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
     ctx.lineWidth = 42;
     ctx.beginPath();
@@ -748,7 +667,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.lineTo(192, 64);
     ctx.stroke();
 
-    // Blade body
     ctx.strokeStyle = '#7dd3fc';
     ctx.lineWidth = 24;
     ctx.beginPath();
@@ -756,7 +674,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.lineTo(192, 64);
     ctx.stroke();
 
-    // White-hot core
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 10;
     ctx.beginPath();
@@ -764,7 +681,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.lineTo(192, 64);
     ctx.stroke();
 
-    // Hilt
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 24;
     ctx.beginPath();
@@ -772,7 +688,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.lineTo(102, 154);
     ctx.stroke();
 
-    // Emitter guard
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 12;
     ctx.beginPath();
@@ -781,11 +696,9 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.stroke();
   });
 
-  // 4. EYE LASERS — Hero Eyes Shooting Twin Red Heat-Vision Beams
   const eyelaser = buildBadge('#2d0915', '#ff4d6d', (ctx) => {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Mask silhouette
     ctx.fillStyle = '#1e293b';
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 7;
@@ -802,7 +715,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Glowing eyes
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.ellipse(90, 112, 22, 13, 0, 0, Math.PI * 2);
@@ -811,7 +723,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.ellipse(166, 112, 22, 13, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Twin laser beams
     ctx.strokeStyle = 'rgba(255, 77, 109, 0.72)';
     ctx.lineWidth = 28;
     ctx.beginPath();
@@ -831,10 +742,8 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.stroke();
   });
 
-  // 5. RARE ROBOT EXOSKELETON — Armored Gold & Cyan Mech Helmet + Cannons
   const exoskeleton = buildBadge('#261b05', '#ffc857', (ctx) => {
     ctx.lineJoin = 'round';
-    // Shoulder cannons
     ctx.fillStyle = '#94a3b8';
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 7;
@@ -843,7 +752,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fillRect(178, 116, 30, 64);
     ctx.strokeRect(178, 116, 30, 64);
 
-    // Armored Mech Helmet
     ctx.fillStyle = '#f59e0b';
     ctx.strokeStyle = '#fef3c7';
     ctx.lineWidth = 8;
@@ -860,7 +768,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Glowing Cyan Visor
     ctx.fillStyle = '#38bdf8';
     ctx.strokeStyle = '#e0f2fe';
     ctx.lineWidth = 6;
@@ -873,7 +780,6 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
     ctx.fill();
     ctx.stroke();
 
-    // Glowing Arc Reactor Chin Core
     ctx.fillStyle = '#7dd3fc';
     ctx.beginPath();
     ctx.arc(128, 164, 14, 0, Math.PI * 2);
@@ -884,19 +790,9 @@ function createPowerupIconTextures(maxAnisotropy: number): Record<PowerupType, T
   return { muscles, flight, lightsaber, eyelaser, exoskeleton };
 }
 
-/**
- * Shaggy Plush Fur Textures for Huggy Wuggy & Kissy Missy + Boxy Boo Jack-in-the-Box Panel
- */
-function createToyMonsterTextures(maxAnisotropy: number): {
-  huggyFur: THREE.CanvasTexture;
-  kissyFur: THREE.CanvasTexture;
-  furBump: THREE.CanvasTexture;
-  yellowMitten: THREE.CanvasTexture;
-  boxyPanel: THREE.CanvasTexture;
-} {
+function createToyMonsterTextures(maxAnisotropy: number) {
   const size = 256;
-
-  const makeFur = (baseHex: string, midHex: string, hiHex: string, darkHex: string) => {
+  const makeFur = (baseHex: string, midHex: string, hiHex: string, darkHex: string, patches = false) => {
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
@@ -916,11 +812,25 @@ function createToyMonsterTextures(maxAnisotropy: number): {
       ctx.lineTo(x + tilt, y + len);
       ctx.stroke();
     }
+
+    // Weathered decayed patches for Springtrap's aged springlock suit
+    if (patches) {
+      for (let i = 0; i < 18; i++) {
+        const px = hash2(i, 7.1) * size;
+        const py = hash2(i, 19.3) * size;
+        const rad = 12 + hash2(i, 4.9) * 24;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(26, 28, 16, 0.55)' : 'rgba(60, 44, 24, 0.36)';
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     return configureColorTexture(new THREE.CanvasTexture(c), maxAnisotropy, 2, 2);
   };
 
   const huggyFur = makeFur('#0f4a92', '#1961b5', '#3b8ce6', '#072854');
   const kissyFur = makeFur('#a95d8c', '#c774a6', '#e8a2cc', '#783b60');
+  const springtrapFur = makeFur('#606834', '#727a3d', '#8c9452', '#3a401d', true);
 
   const bCan = document.createElement('canvas');
   bCan.width = size;
@@ -941,7 +851,6 @@ function createToyMonsterTextures(maxAnisotropy: number): {
   }
   const furBump = configureDataTexture(new THREE.CanvasTexture(bCan), maxAnisotropy, 2, 2);
 
-  // Stitched yellow mittens & feet
   const mCan = document.createElement('canvas');
   mCan.width = 256;
   mCan.height = 256;
@@ -959,7 +868,6 @@ function createToyMonsterTextures(maxAnisotropy: number): {
   }
   const yellowMitten = configureColorTexture(new THREE.CanvasTexture(mCan), maxAnisotropy);
 
-  // Boxy Boo Jack-in-the-Box wooden painted panel with subtle wear
   const boxCan = document.createElement('canvas');
   boxCan.width = 256;
   boxCan.height = 256;
@@ -983,7 +891,7 @@ function createToyMonsterTextures(maxAnisotropy: number): {
   xctx.fill();
   const boxyPanel = configureColorTexture(new THREE.CanvasTexture(boxCan), maxAnisotropy);
 
-  return { huggyFur, kissyFur, furBump, yellowMitten, boxyPanel };
+  return { huggyFur, kissyFur, springtrapFur, furBump, yellowMitten, boxyPanel };
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
@@ -1101,7 +1009,7 @@ function createKidFaceTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return configureColorTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }
 
-function createStreetSignTexture(
+function createWallSignTexture(
   label: string,
   sub: string,
   primary: string,
@@ -1109,25 +1017,25 @@ function createStreetSignTexture(
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
+  canvas.width = 512;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillRect(0, 0, 512, 192);
   ctx.strokeStyle = primary;
-  ctx.lineWidth = 6;
-  ctx.strokeRect(10, 10, 236, 108);
+  ctx.lineWidth = 10;
+  ctx.strokeRect(12, 12, 488, 168);
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 26px "Outfit", sans-serif';
+  ctx.font = '800 42px "Outfit", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, 128, 52);
+  ctx.fillText(label, 256, 78);
 
   ctx.fillStyle = primary;
-  ctx.font = '700 15px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(sub, 128, 90);
+  ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(sub, 256, 136);
 
   return configureColorTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }
@@ -1172,12 +1080,15 @@ function createChicaBibTexture(maxAnisotropy: number): THREE.CanvasTexture {
 }
 
 export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTextureSet {
-  const asphalt = createRealisticAsphaltSet(maxAnisotropy);
-  const sidewalk = createRealisticSidewalkSet(maxAnisotropy);
-  const crosswalkRoadAlbedo = createRealisticRoadTexture(maxAnisotropy);
-  const bldgs = createRealisticBuildingTextures(maxAnisotropy);
-  const barkAlbedo = createBarkTexture(maxAnisotropy);
-  const manholeAlbedo = createManholeTexture(maxAnisotropy);
+  const fConc = createFactoryConcreteSet(maxAnisotropy);
+  const factoryLobbyTileAlbedo = createFactoryLobbyTile(maxAnisotropy);
+  const fWall = createFactoryWallSet(maxAnisotropy);
+  const fProps = createConveyorAndCrateTextures(maxAnisotropy);
+
+  const dFloor = createDinerCheckeredSet(maxAnisotropy);
+  const dWall = createDinerWallSet(maxAnisotropy);
+  const dProps = createDinerPropsTextures(maxAnisotropy);
+
   const lightPoolTexture = createLightPoolTexture();
   const powerupIcons = createPowerupIconTextures(maxAnisotropy);
   const toys = createToyMonsterTextures(maxAnisotropy);
@@ -1185,69 +1096,84 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const contactShadow = createContactShadowTexture();
   const kidFaceTexture = createKidFaceTexture(maxAnisotropy);
 
-  const signTextures = [
-    createStreetSignTexture('PLAYTIME TOYS', 'TOY BLOCK', '#ec4899', '#1c1226', maxAnisotropy),
-    createStreetSignTexture("FREDDY'S PIZZA", 'MAIN AVENUE', '#facc15', '#171d2e', maxAnisotropy),
-    createStreetSignTexture('CITYBLOX PARK', 'EAST PLAZA', '#4ee2c0', '#0e2226', maxAnisotropy),
-    createStreetSignTexture('ARCADE ALLEY', 'SOUTH BLOCK', '#a78bfa', '#19142e', maxAnisotropy),
-  ];
+  const factorySigns = {
+    playtime: createWallSignTexture('PLAYTIME CO.', 'TOY FACTORY · RECEPTION', '#ec4899', '#14172b', maxAnisotropy),
+    gamestation: createWallSignTexture('GAME STATION', 'PLAYCARE SECTOR', '#38bdf8', '#111c30', maxAnisotropy),
+    makeafriend: createWallSignTexture('MAKE-A-FRIEND', 'ASSEMBLY CONVEYOR', '#facc15', '#21190c', maxAnisotropy),
+    lab1006: createWallSignTexture('LAB 1006', 'RESTRICTED · THE PROTOTYPE', '#ef4444', '#240b0e', maxAnisotropy),
+  };
+
+  const dinerSigns = {
+    freddys: createWallSignTexture("FREDDY FAZBEAR'S", 'FAMILY DINER · SHOW STAGE', '#facc15', '#261116', maxAnisotropy),
+    piratecove: createWallSignTexture('PIRATE COVE', 'SORRY! OUT OF ORDER', '#a855f7', '#1a0e2e', maxAnisotropy),
+    arcade: createWallSignTexture('FAZBEAR ARCADE', 'PRIZE CORNER & GAMES', '#38bdf8', '#0d192b', maxAnisotropy),
+    saferoom: createWallSignTexture('SAFE ROOM', 'EMPLOYEES ONLY · SPRINGLOCK', '#84cc16', '#171c0c', maxAnisotropy),
+  };
 
   return {
-    asphaltAlbedo: asphalt.albedo,
-    asphaltBump: asphalt.bump,
-    asphaltRoughness: asphalt.roughness,
-    sidewalkAlbedo: sidewalk.albedo,
-    sidewalkBump: sidewalk.bump,
-    sidewalkRoughness: sidewalk.roughness,
-    crosswalkRoadAlbedo,
-    brickFacadeAlbedo: bldgs.brickAlbedo,
-    brickBump: bldgs.brickBump,
-    brickWindowEmissive: bldgs.brickEmissive,
-    concreteFacadeAlbedo: bldgs.concreteAlbedo,
-    concreteBump: bldgs.concreteBump,
-    concreteWindowEmissive: bldgs.concreteEmissive,
-    pastelFacadeAlbedo: bldgs.pastelAlbedo,
-    barkAlbedo,
-    manholeAlbedo,
+    factoryConcreteAlbedo: fConc.albedo,
+    factoryConcreteBump: fConc.bump,
+    factoryConcreteRoughness: fConc.roughness,
+    factoryLobbyTileAlbedo,
+    factoryWallAlbedo: fWall.albedo,
+    factoryWallBump: fWall.bump,
+    conveyorBeltAlbedo: fProps.conveyor,
+    toyCrateAlbedo: fProps.crate,
+    dinerCheckeredAlbedo: dFloor.albedo,
+    dinerCheckeredBump: dFloor.bump,
+    dinerCheckeredRoughness: dFloor.roughness,
+    dinerWallAlbedo: dWall.albedo,
+    dinerWallBump: dWall.bump,
+    dinerCurtainAlbedo: dProps.curtain,
+    pirateCurtainAlbedo: dProps.pirateCurtain,
+    stageWoodAlbedo: dProps.stageWood,
+    arcadeScreenAlbedo: dProps.arcadeScreen,
+    securityMonitorAlbedo: dProps.securityMonitor,
     lightPoolTexture,
     powerupIcons,
     huggyFurAlbedo: toys.huggyFur,
     kissyFurAlbedo: toys.kissyFur,
+    springtrapFurAlbedo: toys.springtrapFur,
     furBump: toys.furBump,
     yellowMittenAlbedo: toys.yellowMitten,
     chicaBibTexture,
     boxyPanelTexture: toys.boxyPanel,
     contactShadow,
     kidFaceTexture,
-    signTextures,
+    factorySigns,
+    dinerSigns,
     dispose: () => {
-      asphalt.albedo.dispose();
-      asphalt.bump.dispose();
-      asphalt.roughness.dispose();
-      sidewalk.albedo.dispose();
-      sidewalk.bump.dispose();
-      sidewalk.roughness.dispose();
-      crosswalkRoadAlbedo.dispose();
-      bldgs.brickAlbedo.dispose();
-      bldgs.brickBump.dispose();
-      bldgs.brickEmissive.dispose();
-      bldgs.concreteAlbedo.dispose();
-      bldgs.concreteBump.dispose();
-      bldgs.concreteEmissive.dispose();
-      bldgs.pastelAlbedo.dispose();
-      barkAlbedo.dispose();
-      manholeAlbedo.dispose();
+      fConc.albedo.dispose();
+      fConc.bump.dispose();
+      fConc.roughness.dispose();
+      factoryLobbyTileAlbedo.dispose();
+      fWall.albedo.dispose();
+      fWall.bump.dispose();
+      fProps.conveyor.dispose();
+      fProps.crate.dispose();
+      dFloor.albedo.dispose();
+      dFloor.bump.dispose();
+      dFloor.roughness.dispose();
+      dWall.albedo.dispose();
+      dWall.bump.dispose();
+      dProps.curtain.dispose();
+      dProps.pirateCurtain.dispose();
+      dProps.stageWood.dispose();
+      dProps.arcadeScreen.dispose();
+      dProps.securityMonitor.dispose();
       lightPoolTexture.dispose();
       Object.values(powerupIcons).forEach((t) => t.dispose());
       toys.huggyFur.dispose();
       toys.kissyFur.dispose();
+      toys.springtrapFur.dispose();
       toys.furBump.dispose();
       toys.yellowMitten.dispose();
       toys.boxyPanel.dispose();
       chicaBibTexture.dispose();
       contactShadow.dispose();
       kidFaceTexture.dispose();
-      signTextures.forEach((t) => t.dispose());
+      Object.values(factorySigns).forEach((t) => t.dispose());
+      Object.values(dinerSigns).forEach((t) => t.dispose());
     },
   };
 }

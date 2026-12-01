@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight, Play, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import {
+  CAMPAIGN_CATALOG,
+  CampaignId,
   HeroCustomization,
   HudSnapshot,
-  LEVEL_CATALOG,
   UPGRADE_CATALOG,
   UpgradeId,
 } from '../game/types';
@@ -17,7 +18,7 @@ interface UpgradeModalProps {
   getCost: (id: UpgradeId) => number;
   onBuyUpgrade: (id: UpgradeId) => void;
   onReroll: () => void;
-  onNextWave: () => void;
+  onCloseWorkshop: () => void;
 }
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
@@ -27,18 +28,18 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   getCost,
   onBuyUpgrade,
   onReroll,
-  onNextWave,
+  onCloseWorkshop,
 }) => {
   const [customizerOpen, setCustomizerOpen] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#070912]/74 p-4">
+    <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#070912]/78 p-4">
       {!customizerOpen && (
         <div className="w-full max-w-3xl rounded-2xl border border-white/14 bg-[#111524]/98 p-6 sm:p-7 text-[#f1f5f9] shadow-2xl">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
             <div>
               <div className="text-xs font-semibold text-[#4ee2c0]">
-                Lv {hud.level} · Wave {hud.wave} Cleared · Cityblox Street Workshop
+                {hud.venueName} · Hero Workshop
               </div>
               <h2 className="font-display mt-1 text-2xl font-extrabold text-white">
                 Power Up {hero.name.trim() || 'Ahmed'}
@@ -130,10 +131,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
             <button
               type="button"
-              onClick={onNextWave}
+              onClick={onCloseWorkshop}
               className="inline-flex items-center gap-2 rounded-lg bg-[#ff4d6d] px-6 py-2.5 font-display text-sm font-bold text-white transition-colors hover:bg-[#ff6581] whitespace-nowrap cursor-pointer"
             >
-              <span>Start Wave {hud.wave + 1}</span>
+              <span>Back to Exploration</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -154,9 +155,8 @@ interface StateModalProps {
   hud: HudSnapshot;
   heroName: string;
   onResume: () => void;
-  onNextLevel: () => void;
+  onNextChapter: () => void;
   onRestart: () => void;
-  onContinueEndless: () => void;
   onTitle: () => void;
 }
 
@@ -164,14 +164,13 @@ export const StateModals: React.FC<StateModalProps> = ({
   hud,
   heroName,
   onResume,
-  onNextLevel,
+  onNextChapter,
   onRestart,
-  onContinueEndless,
   onTitle,
 }) => {
   if (
     hud.phase !== 'paused' &&
-    hud.phase !== 'levelclear' &&
+    hud.phase !== 'chapterclear' &&
     hud.phase !== 'victory' &&
     hud.phase !== 'gameover'
   ) {
@@ -179,43 +178,46 @@ export const StateModals: React.FC<StateModalProps> = ({
   }
 
   const isPaused = hud.phase === 'paused';
-  const isLevelClear = hud.phase === 'levelclear';
+  const isChapterClear = hud.phase === 'chapterclear';
   const isVictory = hud.phase === 'victory';
-  const nextLevelDef = LEVEL_CATALOG.find((l) => l.id === hud.level + 1);
+  const currentCamp = CAMPAIGN_CATALOG[hud.campaignId];
+  const nextChapterId: CampaignId =
+    hud.campaignId === 'poppy' ? 'tunnel' : hud.campaignId === 'tunnel' ? 'fnaf' : 'poppy';
+  const nextCamp = CAMPAIGN_CATALOG[nextChapterId];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#070912]/78 p-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#070912]/80 p-4">
       <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#111524]/98 p-6 text-center text-[#f1f5f9] shadow-2xl">
         <div className="text-xs font-semibold text-[#4ee2c0]">
           {isPaused
-            ? 'Game Paused'
-            : isLevelClear
-              ? `Level ${hud.level} Cleared!`
+            ? `Act ${hud.chapterNumber} Paused`
+            : isChapterClear
+              ? `Act ${hud.chapterNumber} Cleared!`
               : isVictory
-                ? 'Cityblox Battleground Saved!'
-                : 'Night Shift Over'}
+                ? 'Full 3-Act Story Campaign Complete!'
+                : `Act ${hud.chapterNumber} · ${currentCamp.venueName}`}
         </div>
 
         <h2 className="font-display mt-1.5 text-3xl font-extrabold text-white">
           {isPaused
             ? 'Catch Your Breath'
-            : isLevelClear
-              ? `${hud.levelName} Cleared!`
+            : isChapterClear
+              ? `${currentCamp.venueName} Cleared!`
               : isVictory
                 ? `${heroName.trim() || 'Ahmed'} Wins!`
-                : 'Good Fight!'}
+                : 'Defeated!'}
         </h2>
 
         <p className="mt-2 text-sm text-[#cbd5e1]">
           {isPaused
-            ? 'Take a breather on the city streets, or jump right back into the superhero action.'
-            : isLevelClear && nextLevelDef
-              ? `Up next: Level ${nextLevelDef.id} · ${nextLevelDef.name} (${
-                  nextLevelDef.lightingPreset === 'daylight' ? 'Sunny Daylight' : 'Twilight Horror'
-                } · Boss: ${nextLevelDef.bossLabel}). Your upgrades & Spark Coins carry over!`
+            ? `Inside ${currentCamp.venueName}. Jump right back into the action whenever you're ready.`
+            : isChapterClear
+              ? `Next up: Act ${nextCamp.chapterNumber} — ${nextCamp.venueName}. All your Spark Coins, score & Workshop upgrades carry over!`
               : isVictory
-                ? 'You defeated Mommy Long Legs, CatNap, Huggy Wuggy, Kissy Missy, Boxy Boo, Yarnaby & Freddy Fazbear across all 6 levels! Ready for Endless Brawl?'
-                : 'The toy monsters and animatronics teamed up on you! Grab super powerups and strike back!'}
+                ? `You stopped The Prototype in Playtime Co., outran the collapsing Secret Underground Power Tunnel, and severed Springtrap's stolen power core inside Freddy Fazbear's Diner!`
+                : hud.campaignId === 'tunnel'
+                  ? `The Lab 1006 overload wave caught up! Hit the glowing cyan speed pads and slam both bulkhead switches to escape into Freddy's Diner.`
+                  : `You fell inside ${currentCamp.venueName}. Visit the Hero Workshop between duels and grab super powerups to strike back!`}
         </p>
 
         <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-[#0b0e18] py-3.5 px-2">
@@ -232,9 +234,9 @@ export const StateModals: React.FC<StateModalProps> = ({
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[#94a3b8]">Level</div>
+            <div className="text-[11px] text-[#94a3b8]">Act</div>
             <div className="font-mono-num mt-0.5 text-base font-bold text-[#4ee2c0]">
-              Lv {hud.level}
+              Act {hud.chapterNumber}/{hud.totalChapters}
             </div>
           </div>
         </div>
@@ -256,33 +258,22 @@ export const StateModals: React.FC<StateModalProps> = ({
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#4ee2c0] px-5 py-2.5 font-display text-sm font-bold text-[#0e1320] transition-colors hover:bg-[#6ef0d2] cursor-pointer"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>Resume</span>
+              <span>Resume Campaign</span>
             </button>
           )}
 
-          {isLevelClear && nextLevelDef && (
+          {isChapterClear && (
             <button
               type="button"
-              onClick={onNextLevel}
+              onClick={onNextChapter}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#4ee2c0] px-5 py-2.5 font-display text-sm font-bold text-[#0e1320] transition-colors hover:bg-[#6ef0d2] cursor-pointer"
             >
-              <span>Start Level {nextLevelDef.id}</span>
+              <span>Continue to Act {nextCamp.chapterNumber}: {nextCamp.venueName}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           )}
 
-          {isVictory && (
-            <button
-              type="button"
-              onClick={onContinueEndless}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#ffc857] px-5 py-2.5 font-display text-sm font-bold text-[#141024] transition-colors hover:bg-[#ffd678] cursor-pointer"
-            >
-              <ArrowRight className="h-4 w-4" />
-              <span>Keep Brawling (Endless Night)</span>
-            </button>
-          )}
-
-          {!isLevelClear && (
+          {!isChapterClear && (
             <button
               type="button"
               onClick={onRestart}
@@ -293,7 +284,7 @@ export const StateModals: React.FC<StateModalProps> = ({
               }`}
             >
               <RotateCcw className="h-4 w-4" />
-              <span>Retry Level {hud.level}</span>
+              <span>{isVictory ? 'Play Full Campaign Again' : `Retry Act ${hud.chapterNumber}`}</span>
             </button>
           )}
 

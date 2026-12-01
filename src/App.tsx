@@ -6,20 +6,23 @@ import { StateModals, UpgradeModal } from './components/UpgradeAndModals';
 import { synthAudio } from './game/audio';
 import { SkylineSparkEngine } from './game/engine';
 import {
+  CAMPAIGN_CATALOG,
+  CampaignId,
   getComboTier,
   HERO_PRESETS,
   HeroCustomization,
   HudSnapshot,
   INITIAL_UPGRADE_LEVELS,
-  LEVEL_CATALOG,
   UpgradeId,
 } from './game/types';
+import { characterVoices } from './game/voices';
 
 const HERO_STORAGE_KEY = 'cityblox_hero_v1';
 
 function loadSavedHero(): HeroCustomization {
   try {
-    const raw = localStorage.getItem(HERO_STORAGE_KEY) || localStorage.getItem('skyline_spark_hero_v2');
+    const raw =
+      localStorage.getItem(HERO_STORAGE_KEY) || localStorage.getItem('skyline_spark_hero_v2');
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<HeroCustomization>;
       return {
@@ -33,26 +36,29 @@ function loadSavedHero(): HeroCustomization {
   return { ...HERO_PRESETS[0].config };
 }
 
+const DEFAULT_CAMPAIGN = CAMPAIGN_CATALOG.poppy;
+
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
-  level: 1,
-  levelName: LEVEL_CATALOG[0].name,
-  cityBlock: 1,
-  cityBlockName: 'Downtown Retail Plaza',
-  lightingPreset: LEVEL_CATALOG[0].lightingPreset,
-  completedLevels: [],
+  campaignId: 'poppy',
+  chapterNumber: 1,
+  totalChapters: 3,
+  campaignTitle: DEFAULT_CAMPAIGN.title,
+  venueName: DEFAULT_CAMPAIGN.venueName,
+  completedCampaigns: [],
+  encounterIndex: 1,
+  totalEncounters: DEFAULT_CAMPAIGN.encounters.length,
+  encounterStage: 'explore',
+  currentRoomName: DEFAULT_CAMPAIGN.encounters[0].roomName,
+  objectiveText: DEFAULT_CAMPAIGN.encounters[0].objectiveHint,
+  canOpenWorkshop: false,
+  lightingPreset: DEFAULT_CAMPAIGN.lightingPreset,
   hp: 100,
   maxHp: 100,
   exoShield: 0,
   overdrive: 0,
   dashCooldownRatio: 0,
   heavyCooldownRatio: 0,
-  wave: 1,
-  wavesInLevel: LEVEL_CATALOG[0].wavesCount,
-  endless: false,
-  zoneName: 'Downtown Crossroads',
-  inHorrorZone: false,
-  enemiesRemaining: 0,
   bosses: [],
   activePowerup: null,
   powerupRemaining: 0,
@@ -68,6 +74,9 @@ const INITIAL_HUD: HudSnapshot = {
   shopOffers: [],
   rerollCost: 15,
   bannerText: null,
+  storyBeat: null,
+  activeChase: null,
+  speedBoostActive: false,
   callouts: [],
   speechBubbles: [],
   playerNormX: 0,
@@ -82,7 +91,7 @@ export default function App() {
   const [hero, setHero] = useState<HeroCustomization>(() => loadSavedHero());
   const heroInitRef = useRef<HeroCustomization>(hero);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [selectedLevel, setSelectedLevel] = useState(1);
+  const [selectedCampaign, setSelectedCampaign] = useState<CampaignId>('poppy');
   const [muted, setMuted] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [showTouchControls, setShowTouchControls] = useState(true);
@@ -128,36 +137,45 @@ export default function App() {
   const handleToggleMute = useCallback(() => {
     synthAudio.unlock();
     const isMuted = synthAudio.toggleMute();
+    if (isMuted) characterVoices.stop();
     setMuted(isMuted);
   }, []);
 
-  const handleSelectLevel = useCallback((lvl: number) => {
-    setSelectedLevel(lvl);
-    engineRef.current?.previewLevel(lvl);
+  const handleSelectCampaign = useCallback((id: CampaignId) => {
+    setSelectedCampaign(id);
+    engineRef.current?.selectCampaign(id);
   }, []);
 
   const handleStart = useCallback(() => {
     setCustomizerOpen(false);
     engineRef.current?.setCustomizingFocus(false);
-    engineRef.current?.startLevel(selectedLevel, false);
-  }, [selectedLevel]);
+    engineRef.current?.startCampaign(selectedCampaign);
+  }, [selectedCampaign]);
 
-  const handleRetryCurrentLevel = useCallback(() => {
-    engineRef.current?.startLevel(hud.level, false);
-  }, [hud.level]);
+  const handleRetryCampaign = useCallback(() => {
+    if (hud.phase === 'victory') {
+      setSelectedCampaign('poppy');
+      engineRef.current?.startCampaign('poppy', false);
+    } else {
+      engineRef.current?.startCampaign(hud.campaignId, false);
+    }
+  }, [hud.campaignId, hud.phase]);
 
-  const handleNextLevel = useCallback(() => {
-    const nextLvl = Math.min(LEVEL_CATALOG.length, hud.level + 1);
-    setSelectedLevel(nextLvl);
-    engineRef.current?.advanceToNextLevel();
-  }, [hud.level]);
+  const handleNextChapter = useCallback(() => {
+    setSelectedCampaign('fnaf');
+    engineRef.current?.advanceToNextChapter();
+  }, []);
 
   const handlePause = useCallback(() => {
     engineRef.current?.togglePause();
   }, []);
 
-  const handleContinueEndless = useCallback(() => {
-    engineRef.current?.continueEndless();
+  const handleOpenWorkshop = useCallback(() => {
+    engineRef.current?.openWorkshop();
+  }, []);
+
+  const handleCloseWorkshop = useCallback(() => {
+    engineRef.current?.closeWorkshop();
   }, []);
 
   const handleReturnTitle = useCallback(() => {
@@ -172,10 +190,6 @@ export default function App() {
 
   const handleReroll = useCallback(() => {
     engineRef.current?.rerollShop();
-  }, []);
-
-  const handleNextWave = useCallback(() => {
-    engineRef.current?.startNextWave();
   }, []);
 
   const handleTouchAction = useCallback((action: 'light' | 'heavy' | 'dash' | 'nova') => {
@@ -203,7 +217,7 @@ export default function App() {
           <div className="max-w-md rounded-2xl border border-white/15 bg-[#121626] p-6 text-[#f1f5f9]">
             <h1 className="font-display text-2xl font-bold text-white">3D Viewport Unavailable</h1>
             <p className="mt-2 text-sm text-[#cbd5e1]">
-              Cityblox Battleground requires WebGL to render the 3D city streets. {webglError}
+              Cityblox Battleground requires WebGL to render the 3D campaign worlds. {webglError}
             </p>
           </div>
         </div>
@@ -213,9 +227,9 @@ export default function App() {
         <TitleOverlay
           hero={hero}
           onHeroChange={handleHeroChange}
-          selectedLevel={selectedLevel}
-          completedLevels={hud.completedLevels}
-          onSelectLevel={handleSelectLevel}
+          selectedCampaign={selectedCampaign}
+          completedCampaigns={hud.completedCampaigns}
+          onSelectCampaign={handleSelectCampaign}
           highScore={hud.highScore}
           muted={muted}
           onToggleMute={handleToggleMute}
@@ -234,6 +248,7 @@ export default function App() {
           onToggleTouchControls={handleToggleTouchControls}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
+          onOpenWorkshop={handleOpenWorkshop}
           onTouchAction={handleTouchAction}
           onAnalogMove={handleAnalogMove}
         />
@@ -247,7 +262,7 @@ export default function App() {
           getCost={getCost}
           onBuyUpgrade={handleBuyUpgrade}
           onReroll={handleReroll}
-          onNextWave={handleNextWave}
+          onCloseWorkshop={handleCloseWorkshop}
         />
       )}
 
@@ -255,9 +270,8 @@ export default function App() {
         hud={hud}
         heroName={hero.name}
         onResume={handlePause}
-        onNextLevel={handleNextLevel}
-        onRestart={handleRetryCurrentLevel}
-        onContinueEndless={handleContinueEndless}
+        onNextChapter={handleNextChapter}
+        onRestart={handleRetryCampaign}
         onTitle={handleReturnTitle}
       />
 

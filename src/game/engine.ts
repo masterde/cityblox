@@ -5,30 +5,32 @@ import { createHeroRig, HeroRig } from './models';
 import { createEnemyRig, EnemyKind, EnemyRig } from './monsters';
 import { createProceduralTextureSet, ProceduralTextureSet } from './textures';
 import {
+  ActiveChaseHud,
   BossHudInfo,
-  CATNAP_PORTRAIT_URL,
-  CITY_BLOCK_NAMES,
+  CAMPAIGN_CATALOG,
+  CAMPAIGN_CHAPTER_ORDER,
+  CampaignDefinition,
+  CampaignEncounterDef,
+  CampaignEnemyKind,
+  CampaignId,
   FloatingCallout,
-  FREDDY_PORTRAIT_URL,
   GamePhase,
   getComboTier,
+  getEnemyPortraitUrl,
   HeroCustomization,
   HudSnapshot,
-  HUGGY_PORTRAIT_URL,
   INITIAL_UPGRADE_LEVELS,
-  KISSY_PORTRAIT_URL,
-  LEVEL_CATALOG,
-  LightingPreset,
+  KID_PORTRAIT_URL,
   MinimapBlip,
-  MOMMY_PORTRAIT_URL,
   MonsterSpeechBubble,
   POWERUP_CATALOG,
   PowerupType,
+  StoryBeatInfo,
   UPGRADE_CATALOG,
   UpgradeId,
-  VICTORY_LEVEL,
 } from './types';
-import { CityWorldDecor, createCityStreetsWorld, createPowerupMesh } from './world';
+import { characterVoices, VoiceTrigger } from './voices';
+import { CampaignWorldDecor, createCampaignWorld, createPowerupMesh } from './world';
 
 // Pre-allocated math helpers (zero GC inside render loop)
 const _v1 = new THREE.Vector3();
@@ -40,22 +42,25 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _euler = new THREE.Euler();
 const _color = new THREE.Color();
-const _targetBg = new THREE.Color();
 
 // Isometric screen-aligned directions (camera sits along +X, +Y, +Z)
 const ISO_UP = new THREE.Vector3(-Math.SQRT1_2, 0, -Math.SQRT1_2);
 const ISO_RIGHT = new THREE.Vector3(Math.SQRT1_2, 0, -Math.SQRT1_2);
 
-const WORLD_HALF_SIZE = 36;
+const WORLD_HALF_SIZE = 34;
 const HIGH_SCORE_KEY = 'cityblox_highscore_v1';
-const COMPLETED_LEVELS_KEY = 'cityblox_completed_levels_v1';
+const COMPLETED_CAMPAIGNS_KEY = 'cityblox_completed_campaigns_v1';
 
 interface EnemyEntity {
   id: number;
-  kind: EnemyKind;
+  kind: CampaignEnemyKind;
   name: string;
   bossColor: string;
   isBoss: boolean;
+  isFinalBoss: boolean;
+  enraged: boolean;
+  halfHpSpoken: boolean;
+  damageScale: number;
   rig: EnemyRig;
   x: number;
   z: number;
@@ -178,68 +183,6 @@ interface InternalSpeechBubble {
   maxAge: number;
 }
 
-const MONSTER_DIALOGUE: Record<EnemyKind, string[]> = {
-  huggy: [
-    'Time for a BIG hug!',
-    'Come here, little hero!',
-    'Hehehe... I see you!',
-    'Huggy wants to squeeze you!',
-  ],
-  kissy: [
-    'Kissy Missy is coming!',
-    "Don't run away!",
-    'Catch my ribbon blast!',
-    "Let's play tag!",
-  ],
-  mommy: [
-    'Time to play a game!',
-    "You can't outrun my stretchy arms!",
-    'Mommy sees you!',
-    "Don't hide, little hero!",
-  ],
-  catnap: [
-    'Sweet dreams, hero...',
-    'Breathe in the purple mist...',
-    'Time for a little nap!',
-    'The night belongs to CatNap!',
-  ],
-  boxy: [
-    'POP goes the Boxy!',
-    'Surprise! Boing!',
-    'Wanna see inside my box?!',
-  ],
-  yarnaby: [
-    'Raaawr! Fluffy pounce!',
-    'Catch my rainbow mane!',
-    'Grrr... yarn attack!',
-  ],
-  freddy: [
-    "Welcome to Freddy's!",
-    'Har har har har!',
-    'Showtime on the streets!',
-    'Ready for Freddy?!',
-  ],
-  bonnie: [
-    'Time to rock and roll!',
-    'Check out this guitar slam!',
-    'Too slow, hero!',
-  ],
-  chica: [
-    "Let's eat!",
-    'Want a cupcake?!',
-    'Party time!',
-  ],
-  foxy: [
-    "Yarrr! Comin' through!",
-    'Ahoy, little superhero!',
-    'Too fast for ya, matey!',
-  ],
-  zombie: ['Braaains!', 'Urrghh...!', 'Come back here!'],
-  crawler: ['Skitter skitter!', 'Gotcha!', 'Hissss!'],
-  wraith: ['Booo!', 'Spooky blast!', 'Oooooh!'],
-  brute: ['GRRR... SMASH!', 'STOMP!', 'Outta my way!'],
-};
-
 function detectSoftwareWebGL(): boolean {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -267,7 +210,7 @@ export class SkylineSparkEngine {
   private rimLight: THREE.DirectionalLight;
   private camera: THREE.OrthographicCamera;
   private textures: ProceduralTextureSet;
-  private world: CityWorldDecor;
+  private world: CampaignWorldDecor;
   private hero: HeroRig;
   private heroConfig: HeroCustomization;
   private envTexture: THREE.Texture | null = null;
@@ -288,52 +231,63 @@ export class SkylineSparkEngine {
   private pickups: PowerupPickup[] = [];
   private callouts: InternalCallout[] = [];
   private speechBubbles: InternalSpeechBubble[] = [];
-  private monsterTalkTimer = 2.4;
+  private reactionVoiceCooldown = 0;
   private nextEntityId = 1;
 
   private sharedGeos: THREE.BufferGeometry[] = [];
   private sharedMats: THREE.Material[] = [];
 
-  // Game Loop & Storm Weather
+  // Game Loop
   private frameId = 0;
   private disposed = false;
   private lastTime = 0;
   private elapsed = 0;
   private hudEmitAccum = 0;
-  private lightningTimer = 8.5;
-  private lightningFlash = 0;
 
-  // Campaign Level, Continuous City Blocks & Wave State
+  // Campaign Mode State (Continuous 3-Act Underground Power Grid Campaign)
   private phase: GamePhase = 'title';
-  private level = 1;
-  private cityBlock = 1;
-  private blockCrossCooldown = 0;
-  private appliedPreset: LightingPreset | null = null;
-  private wave = 1;
-  private endless = false;
-  private completedLevels: number[] = [];
+  private campaignId: CampaignId = 'poppy';
+  private completedCampaigns: CampaignId[] = [];
+  private encounterIndex = 0; // 0-based index into CAMPAIGN_CATALOG[campaignId].encounters
+  private encounterStage: 'explore' | 'fighting' | 'boss' | 'chase' = 'explore';
+  private currentRoomName = 'Reception Lobby';
+  private chapterTransitionDelay = 0;
+  private nextChapterPending: CampaignId | null = null;
+
+  // Zero-Idle-Time Interactive Director (Switches, Blast Doors, Chases, Tunnel Run & Story Beats)
+  private roomSwitchState: 'none' | 'locked' | 'opened' = 'none';
+  private activeSwitchPos: { x: number; z: number } | null = null;
+  private sprintBoostTimer = 0;
+  private speedPadCooldown = 0;
+  private storyBeat: StoryBeatInfo | null = null;
+  private storyBeatTimer = 0;
+  private activeChase: ActiveChaseHud | null = null;
+  private chaseBeamAngle = 0;
+  private chaseHazardCooldown = 0;
+  private tunnelStage: 0 | 1 | 2 = 0;
+  private surgeWallZ = 34;
+
   private score = 0;
   private highScore = 0;
   private coinBank = 0;
   private combo = 0;
   private maxCombo = 0;
   private comboTimer = 0;
-  private comboMaxTime = 4.2;
+  private comboMaxTime = 4.5;
   private upgradeLevels: Record<UpgradeId, number> = { ...INITIAL_UPGRADE_LEVELS };
   private shopOffers: UpgradeId[] = [];
   private rerollCost = 15;
   private bannerText: string | null = null;
   private bannerTimer = 0;
-  private waveClearDelay = 0;
-  private powerupSpawnTimer = 6.5;
+  private powerupSpawnTimer = 11.0;
 
-  // Player Physics, Zone & Powerup State
+  // Player Physics & Powerup State
   private px = 0;
-  private pz = 2;
+  private pz = 22;
   private py = 0;
   private pvx = 0;
   private pvz = 0;
-  private pFacing = 0.45;
+  private pFacing = Math.PI;
   private hp = 100;
   private maxHp = 100;
   private exoShield = 0;
@@ -342,12 +296,10 @@ export class SkylineSparkEngine {
   private playerHitFlash = 0;
   private playerSquash = 0;
   private walkCycle = 0;
-  private zoneName = 'Downtown Crossroads';
-  private inHorrorZone = false;
 
   private activePowerup: PowerupType | null = null;
   private powerupTimer = 0;
-  private powerupMaxDuration = 15;
+  private powerupMaxDuration = 16;
   private exoBlasterTimer = 0;
 
   private attackMode: 'none' | 'light' | 'heavy' | 'nova' = 'none';
@@ -365,13 +317,13 @@ export class SkylineSparkEngine {
   private hitstopTimer = 0;
 
   // Camera state
-  private camFocus = new THREE.Vector3(0, 1.0, 0);
+  private camFocus = new THREE.Vector3(0, 1.0, 14);
   private camFrustum = 10.0;
   private shakeIntensity = 0;
   private titleSpinAngle = 0;
   private customizingFocus = false;
 
-  // Input state (Keyboard + Roblox-style iPad Virtual Thumbstick!)
+  // Input state (Keyboard + Roblox-style iPad Virtual Thumbstick)
   private heldKeys = new Set<string>();
   private analogX = 0;
   private analogY = 0;
@@ -418,12 +370,13 @@ export class SkylineSparkEngine {
     this.renderer.domElement.style.touchAction = 'none';
     container.appendChild(this.renderer.domElement);
 
+    const initCamp = this.getCampaignDef();
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(LEVEL_CATALOG[0].skyHex);
-    this.fog = new THREE.FogExp2(LEVEL_CATALOG[0].skyHex, LEVEL_CATALOG[0].fogDensity);
+    this.scene.background = new THREE.Color(initCamp.skyHex);
+    this.fog = new THREE.FogExp2(initCamp.skyHex, initCamp.fogDensity);
     this.scene.fog = this.fog;
 
-    // Safe PMREM environment lighting (wrapped in try/catch for iPad Safari WebKit stability)
+    // Safe PMREM environment lighting for metallic & clearcoat PBR realism
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -442,41 +395,40 @@ export class SkylineSparkEngine {
       0.1,
       200,
     );
-    this.camera.position.set(18, 17, 18);
+    this.camera.position.set(18, 17, 32);
     this.camera.lookAt(this.camFocus);
 
-    // Realistic Urban PBR Lighting Rig (Crisp sunlit contrast <-> Rain-damp Twilight Horror)
-    this.hemiLight = new THREE.HemisphereLight(0x9bd2ff, 0x3b4048, 0.58);
+    // Realistic Indoor PBR Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(0x7aa4e8, 0x1d1c2e, 0.72);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 2.6);
-    this.keyLight.position.set(16, 22, 12);
+    this.keyLight = new THREE.DirectionalLight(0xeef5ff, 1.85);
+    this.keyLight.position.set(16, 22, 14);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.width = 2048;
     this.keyLight.shadow.mapSize.height = 2048;
     this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 65;
-    this.keyLight.shadow.camera.left = -20;
-    this.keyLight.shadow.camera.right = 20;
-    this.keyLight.shadow.camera.top = 20;
-    this.keyLight.shadow.camera.bottom = -20;
+    this.keyLight.shadow.camera.far = 70;
+    this.keyLight.shadow.camera.left = -22;
+    this.keyLight.shadow.camera.right = 22;
+    this.keyLight.shadow.camera.top = 22;
+    this.keyLight.shadow.camera.bottom = -22;
     this.keyLight.shadow.bias = -0.0004;
     this.keyLight.shadow.normalBias = 0.02;
     this.keyLight.shadow.radius = 2.5;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0x7fb4e8, 0.38);
-    this.rimLight.position.set(-14, 12, -14);
+    this.rimLight = new THREE.DirectionalLight(0xff9a52, 0.72);
+    this.rimLight.position.set(-15, 13, -14);
     this.scene.add(this.rimLight);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextureSet(maxAniso);
 
-    this.world = createCityStreetsWorld(this.textures, WORLD_HALF_SIZE);
+    this.world = createCampaignWorld(this.textures, WORLD_HALF_SIZE);
     this.scene.add(this.world.group);
-    this.world.setCityBlock(this.cityBlock);
-    this.applyLightingPresetImmediate(LEVEL_CATALOG[0].lightingPreset, LEVEL_CATALOG[0].skyHex, LEVEL_CATALOG[0].fogDensity);
+    this.applyCampaignVisuals(this.campaignId);
 
     this.hero = createHeroRig(this.heroConfig, this.textures);
     this.scene.add(this.hero.root);
@@ -572,7 +524,7 @@ export class SkylineSparkEngine {
 
     // Pooled Projectiles
     const projGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.32, 1));
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 36; i++) {
       const mat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: 0xff6b9d,
@@ -644,11 +596,13 @@ export class SkylineSparkEngine {
     try {
       const saved = localStorage.getItem(HIGH_SCORE_KEY);
       if (saved) this.highScore = Math.max(0, parseInt(saved, 10) || 0);
-      const lvls = localStorage.getItem(COMPLETED_LEVELS_KEY);
-      if (lvls) {
-        const parsed = JSON.parse(lvls);
+      const camps = localStorage.getItem(COMPLETED_CAMPAIGNS_KEY);
+      if (camps) {
+        const parsed = JSON.parse(camps);
         if (Array.isArray(parsed)) {
-          this.completedLevels = parsed.filter((n) => typeof n === 'number');
+          this.completedCampaigns = parsed.filter(
+            (c): c is CampaignId => c === 'poppy' || c === 'fnaf',
+          );
         }
       }
     } catch {
@@ -656,11 +610,11 @@ export class SkylineSparkEngine {
     }
   }
 
-  private saveCompletedLevel(levelId: number): void {
-    if (!this.completedLevels.includes(levelId)) {
-      this.completedLevels = [...this.completedLevels, levelId].sort((a, b) => a - b);
+  private saveCompletedCampaign(id: CampaignId): void {
+    if (!this.completedCampaigns.includes(id)) {
+      this.completedCampaigns = [...this.completedCampaigns, id];
       try {
-        localStorage.setItem(COMPLETED_LEVELS_KEY, JSON.stringify(this.completedLevels));
+        localStorage.setItem(COMPLETED_CAMPAIGNS_KEY, JSON.stringify(this.completedCampaigns));
       } catch {
         // ignore
       }
@@ -677,8 +631,60 @@ export class SkylineSparkEngine {
     return m;
   }
 
-  private getCurrentLevelDef() {
-    return LEVEL_CATALOG.find((l) => l.id === this.level) ?? LEVEL_CATALOG[0];
+  private getCampaignDef(): CampaignDefinition {
+    return CAMPAIGN_CATALOG[this.campaignId];
+  }
+
+  private getCurrentEncounter(): CampaignEncounterDef | null {
+    const list = this.getCampaignDef().encounters;
+    return this.encounterIndex >= 0 && this.encounterIndex < list.length
+      ? list[this.encounterIndex]
+      : null;
+  }
+
+  private applyCampaignVisuals(id: CampaignId): void {
+    this.campaignId = id;
+    const camp = CAMPAIGN_CATALOG[id];
+    this.world.setCampaignMap(id);
+    (this.scene.background as THREE.Color).setHex(camp.skyHex);
+    this.fog.color.setHex(camp.skyHex);
+    this.fog.density = camp.fogDensity;
+    synthAudio.setDaylightMode(false);
+
+    if (id === 'poppy') {
+      // Playtime Co. Toy Factory — crisp industrial fluorescent overhead + cool steel fill
+      this.scene.environmentIntensity = 0.42;
+      this.hemiLight.color.setHex(0x88b4f8);
+      this.hemiLight.groundColor.setHex(0x1f1930);
+      this.hemiLight.intensity = 0.78;
+      this.keyLight.color.setHex(0xeaf2ff);
+      this.keyLight.intensity = 1.85;
+      this.rimLight.color.setHex(0xf472b6);
+      this.rimLight.intensity = 0.65;
+      this.renderer.toneMappingExposure = 1.15;
+    } else if (id === 'tunnel') {
+      // Secret Underground Power Tunnel — high-voltage amber conduits & crimson emergency strobes
+      this.scene.environmentIntensity = 0.4;
+      this.hemiLight.color.setHex(0xfdba74);
+      this.hemiLight.groundColor.setHex(0x141624);
+      this.hemiLight.intensity = 0.7;
+      this.keyLight.color.setHex(0xffedd5);
+      this.keyLight.intensity = 1.75;
+      this.rimLight.color.setHex(0x06b6d4);
+      this.rimLight.intensity = 0.85;
+      this.renderer.toneMappingExposure = 1.16;
+    } else {
+      // Freddy Fazbear's Family Diner — warm pizzeria spotlight + cozy retro stage contrast
+      this.scene.environmentIntensity = 0.46;
+      this.hemiLight.color.setHex(0xffd296);
+      this.hemiLight.groundColor.setHex(0x1c1428);
+      this.hemiLight.intensity = 0.72;
+      this.keyLight.color.setHex(0xffe1b0);
+      this.keyLight.intensity = 1.9;
+      this.rimLight.color.setHex(0x818cf8);
+      this.rimLight.intensity = 0.68;
+      this.renderer.toneMappingExposure = 1.14;
+    }
   }
 
   // --- Public API for React & Roblox-Style iPad Touch Controls ---
@@ -699,59 +705,27 @@ export class SkylineSparkEngine {
     this.customizingFocus = active;
   }
 
-  public previewLevel(levelId: number): void {
-    this.level = Math.max(1, Math.min(VICTORY_LEVEL, levelId));
-    this.cityBlock = this.level;
-    this.world.setCityBlock(this.cityBlock);
-    const lvlDef = this.getCurrentLevelDef();
-    this.applyLightingPresetImmediate(lvlDef.lightingPreset, lvlDef.skyHex, lvlDef.fogDensity);
+  public selectCampaign(id: CampaignId): void {
+    this.applyCampaignVisuals(id);
+    this.currentRoomName = CAMPAIGN_CATALOG[id].encounters[0]?.roomName ?? '';
     this.emitHud();
   }
 
-  private applyLightingPresetImmediate(preset: LightingPreset, skyHex: number, fogDensity: number): void {
-    this.appliedPreset = preset;
-    this.world.setLightingPreset(preset);
-    synthAudio.setDaylightMode(preset === 'daylight');
-    (this.scene.background as THREE.Color).setHex(skyHex);
-    this.fog.color.setHex(skyHex);
-    this.fog.density = fogDensity;
-
-    if (preset === 'daylight') {
-      this.scene.environmentIntensity = 0.38;
-      this.hemiLight.color.setHex(0x9bd2ff);
-      this.hemiLight.groundColor.setHex(0x3b4048);
-      this.hemiLight.intensity = 0.58;
-      this.keyLight.color.setHex(0xfff0d4);
-      this.keyLight.intensity = 2.6;
-      this.rimLight.color.setHex(0x7fb4e8);
-      this.rimLight.intensity = 0.38;
-      this.renderer.toneMappingExposure = 0.96;
-    } else {
-      this.scene.environmentIntensity = 0.22;
-      this.hemiLight.color.setHex(0x4a5d8f);
-      this.hemiLight.groundColor.setHex(0x181326);
-      this.hemiLight.intensity = 0.48;
-      this.keyLight.color.setHex(0x90b4ff);
-      this.keyLight.intensity = 1.25;
-      this.rimLight.color.setHex(0xffaa4c);
-      this.rimLight.intensity = 0.72;
-      this.renderer.toneMappingExposure = 1.08;
-    }
-  }
-
   public startNewRun(): void {
-    this.startLevel(this.level || 1);
+    this.startCampaign('poppy', false);
   }
 
-  public startLevel(levelId: number, keepProgress = false): void {
+  public startCampaign(id?: CampaignId, keepProgress = false): void {
+    const targetId = id ?? this.campaignId;
     synthAudio.unlock();
     synthAudio.stopSpeech();
-    this.level = Math.max(1, Math.min(VICTORY_LEVEL, levelId));
-    this.cityBlock = this.level;
-    this.world.setCityBlock(this.cityBlock);
-    const lvlDef = this.getCurrentLevelDef();
-    this.applyLightingPresetImmediate(lvlDef.lightingPreset, lvlDef.skyHex, lvlDef.fogDensity);
+    characterVoices.stop();
+
+    this.applyCampaignVisuals(targetId);
+    const camp = this.getCampaignDef();
+
     synthAudio.setMusicActive(true);
+    synthAudio.setHorrorIntensity(0.24);
     synthAudio.playUpgradeSelect();
 
     this.clearEnemies();
@@ -760,11 +734,25 @@ export class SkylineSparkEngine {
     this.clearPickups();
     this.callouts = [];
     this.speechBubbles = [];
-    this.monsterTalkTimer = 1.6;
-    this.blockCrossCooldown = 0.5;
 
-    this.wave = 1;
-    this.endless = false;
+    this.encounterIndex = 0;
+    this.encounterStage = 'explore';
+    this.chapterTransitionDelay = 0;
+    this.nextChapterPending = null;
+    this.roomSwitchState = 'none';
+    this.activeSwitchPos = null;
+    this.sprintBoostTimer = 0;
+    this.speedPadCooldown = 0;
+    this.storyBeat = null;
+    this.storyBeatTimer = 0;
+    this.activeChase = null;
+    this.chaseBeamAngle = 0;
+    this.chaseHazardCooldown = 0;
+    this.tunnelStage = 0;
+    this.surgeWallZ = 34;
+    this.world.configureSwitchAndDoor(null);
+    this.world.setSurgeWallZ(34, false);
+    this.world.setChaseBeam(false);
 
     if (!keepProgress) {
       this.score = 0;
@@ -775,15 +763,17 @@ export class SkylineSparkEngine {
       this.upgradeLevels = { ...INITIAL_UPGRADE_LEVELS };
       this.maxHp = 100;
       this.hp = 100;
-      this.overdrive = 30;
+      this.overdrive = 35;
     } else {
-      this.hp = Math.min(this.maxHp, this.hp + 45);
-      this.overdrive = Math.min(100, this.overdrive + 25);
+      this.combo = 0;
+      this.comboTimer = 0;
+      this.hp = this.maxHp;
+      this.overdrive = Math.min(100, this.overdrive + 30);
     }
-
     this.rerollCost = 15;
-    this.px = lvlDef.spawnX;
-    this.pz = lvlDef.spawnZ;
+
+    this.px = camp.playerStartX;
+    this.pz = camp.playerStartZ;
     this.py = 0;
     this.pvx = 0;
     this.pvz = 0;
@@ -796,24 +786,273 @@ export class SkylineSparkEngine {
     this.dashCooldown = 0;
     this.heavyCooldown = 0;
     this.hitstopTimer = 0;
-    this.waveClearDelay = 0;
-    this.setActivePowerup(null);
+    this.reactionVoiceCooldown = 0;
+    if (!keepProgress) {
+      this.setActivePowerup(null);
+    }
 
     this.phase = 'playing';
-    this.spawnLevelWave(this.level, this.wave);
+    this.camFocus.set(this.px, 1.0, this.pz);
+
+    if (targetId === 'tunnel') {
+      // ACT 2: SECRET UNDERGROUND POWER TUNNEL (Live High-Speed Escape Bridge!)
+      this.setupTunnelRun();
+    } else {
+      // Place starter powerups right beside Ahmed for instant action
+      this.spawnPowerupPickup('lightsaber', this.px - 4.6, this.pz - 3.2);
+      this.spawnPowerupPickup('muscles', this.px + 4.6, this.pz - 3.2);
+
+      const first = camp.encounters[0];
+      if (first) {
+        this.setupNextRoomApproach(first);
+        this.bannerText = `ACT ${camp.chapterNumber}: ${camp.venueName.toUpperCase()}`;
+        this.bannerTimer = 3.2;
+      }
+    }
+
     this.emitHud();
   }
 
-  public advanceToNextLevel(): void {
-    const next = Math.min(VICTORY_LEVEL, this.level + 1);
-    this.startLevel(next, true);
+  public advanceToNextChapter(): void {
+    const idx = CAMPAIGN_CHAPTER_ORDER.indexOf(this.campaignId);
+    const nextId =
+      idx >= 0 && idx + 1 < CAMPAIGN_CHAPTER_ORDER.length
+        ? CAMPAIGN_CHAPTER_ORDER[idx + 1]
+        : 'fnaf';
+    this.startCampaign(nextId, true);
   }
 
-  public continueEndless(): void {
+  private showStoryBeat(
+    speaker: string,
+    text: string,
+    color: string,
+    portraitUrl: string,
+    duration = 3.8,
+  ): void {
+    this.storyBeat = {
+      id: this.nextEntityId++,
+      speaker,
+      text,
+      color,
+      portraitUrl,
+    };
+    this.storyBeatTimer = duration;
+  }
+
+  private spawnCoinTrail(x1: number, z1: number, x2: number, z2: number, count = 6): void {
+    for (let i = 1; i <= count; i++) {
+      const f = i / (count + 1);
+      const cx = THREE.MathUtils.lerp(x1, x2, f);
+      const cz = THREE.MathUtils.lerp(z1, z2, f);
+      const slot = this.coins.find((c) => !c.active);
+      if (!slot) break;
+      slot.active = true;
+      slot.x = cx;
+      slot.y = 0.65;
+      slot.z = cz;
+      slot.vx = 0;
+      slot.vy = 0;
+      slot.vz = 0;
+      slot.value = 6;
+      slot.age = -0.35; // gentle trail pickup without flying across the whole map instantly
+      slot.mesh.position.set(cx, 0.65, cz);
+      slot.mesh.visible = true;
+    }
+  }
+
+  private setupNextRoomApproach(enc: CampaignEncounterDef): void {
+    this.currentRoomName = enc.roomName;
+    this.world.setChaseBeam(false);
+    this.activeChase = null;
+
+    if (enc.approachBeat) {
+      const portrait =
+        enc.approachBeat.portraitKind === 'hero'
+          ? KID_PORTRAIT_URL
+          : getEnemyPortraitUrl(enc.approachBeat.portraitKind);
+      this.showStoryBeat(
+        enc.approachBeat.speaker,
+        enc.approachBeat.text,
+        enc.approachBeat.color,
+        portrait,
+        4.2,
+      );
+    }
+
+    if (
+      enc.switchX !== undefined &&
+      enc.switchZ !== undefined &&
+      enc.doorX !== undefined &&
+      enc.doorZ !== undefined
+    ) {
+      this.roomSwitchState = 'locked';
+      this.activeSwitchPos = { x: enc.switchX, z: enc.switchZ };
+      this.world.configureSwitchAndDoor({
+        switchX: enc.switchX,
+        switchZ: enc.switchZ,
+        doorX: enc.doorX,
+        doorZ: enc.doorZ,
+        doorRotY: enc.doorRotY ?? 0,
+        accentColor: enc.accentColor,
+      });
+      this.world.setObjectiveBeacon(enc.switchX, enc.switchZ, true, enc.accentColor);
+      this.spawnCoinTrail(this.px, this.pz, enc.switchX, enc.switchZ, 6);
+
+      if (enc.chaseMode) {
+        this.encounterStage = 'chase';
+        this.chaseBeamAngle = 0;
+        this.chaseHazardCooldown = 0.7;
+        synthAudio.playChaseAlarm();
+        synthAudio.setHorrorIntensity(0.76);
+        this.activeChase = {
+          title:
+            enc.chaseMode === 'mommy_playcare'
+              ? 'LIVE CHASE: PLAYCARE OVERRIDE'
+              : 'LIVE CHASE: PIRATE COVE SPRINT',
+          subtitle:
+            enc.chaseMode === 'mommy_playcare'
+              ? 'Dodge sweeping web beams & slam the Override Switch!'
+              : 'Outrun Foxy’s hallway sweep & slam the Strobe Switch!',
+          progress: 0,
+          accentColor: enc.accentColor,
+        };
+      } else {
+        this.encounterStage = 'explore';
+      }
+    } else {
+      this.roomSwitchState = 'opened';
+      this.activeSwitchPos = null;
+      this.encounterStage = 'explore';
+      this.world.configureSwitchAndDoor(null);
+      this.world.setObjectiveBeacon(enc.triggerX, enc.triggerZ, true, enc.accentColor);
+      this.spawnCoinTrail(this.px, this.pz, enc.triggerX, enc.triggerZ, 5);
+    }
+  }
+
+  private setupTunnelRun(): void {
+    this.encounterStage = 'chase';
+    this.currentRoomName = 'Secret Underground Power Tunnel';
+    this.tunnelStage = 0;
+    this.surgeWallZ = 33.8;
+    this.roomSwitchState = 'locked';
+    this.activeSwitchPos = { x: -3.2, z: 13.5 };
+
+    this.world.setSurgeWallZ(this.surgeWallZ, true);
+    this.world.configureSwitchAndDoor({
+      switchX: -3.2,
+      switchZ: 13.5,
+      doorX: 0,
+      doorZ: 9.5,
+      doorRotY: 0,
+      accentColor: '#facc15',
+      doorWidth: 18.0,
+    });
+    this.world.setObjectiveBeacon(-3.2, 13.5, true, '#facc15');
+
+    // Clear Spark Coin trail leading straight onto Switch Pad 1 + starter Flight powerup!
+    this.spawnCoinTrail(0, 25.5, -3.2, 14.0, 6);
+    this.spawnPowerupPickup('flight', 3.4, 21);
+    this.spawnPowerupPickup('muscles', -3.4, -1);
+
+    synthAudio.playChaseAlarm();
+    synthAudio.setHorrorIntensity(0.75);
+
+    this.activeChase = {
+      title: 'ACT 2 · ESCAPE TO FREDDY’S DINER',
+      subtitle: 'Follow the floor arrows! Step on the YELLOW PAD to shut off Laser Gate 1',
+      progress: 0,
+      accentColor: '#facc15',
+    };
+
+    this.showStoryBeat(
+      'Ahmed',
+      'Follow the glowing floor arrows! Step on the yellow pad to shut off the laser gate and reach Freddy’s Diner!',
+      '#facc15',
+      KID_PORTRAIT_URL,
+      4.2,
+    );
+    this.bannerText = 'ACT 2: FOLLOW THE ARROWS — STEP ON THE YELLOW PAD!';
+    this.bannerTimer = 3.2;
+  }
+
+  private triggerActiveSwitch(): void {
+    if (this.roomSwitchState !== 'locked' || !this.activeSwitchPos) return;
+    const sw = this.activeSwitchPos;
+    this.roomSwitchState = 'opened';
+    this.world.triggerDoorOpen();
+    this.world.setChaseBeam(false);
+    synthAudio.playCircuitSwitch();
+    synthAudio.playBlastDoorOpen();
+
+    this.sprintBoostTimer = Math.max(this.sprintBoostTimer, 2.0);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
+    this.spawnShockwave(sw.x, sw.z, 0.4, 4.6, new THREE.Color(0x4ee2c0), 0.4);
+    this.spawnParticles(sw.x, 1.2, sw.z, 22, new THREE.Color(0x4ee2c0), 6.5);
+    this.addCallout('LASER GATE DOWN!', '#4ee2c0', sw.x, 2.5, sw.z, 1.25);
+
+    if (this.campaignId === 'tunnel') {
+      if (this.tunnelStage === 0) {
+        this.tunnelStage = 1;
+        this.activeSwitchPos = null;
+        // Let Gate 1 visibly dissolve & slide wide open while Ahmed runs right through it!
+        // Gate 2 will arm smoothly once Ahmed crosses z <= 5.5!
+        this.world.setObjectiveBeacon(0, 0, true, '#06b6d4');
+        this.spawnCoinTrail(this.px, this.pz, 0, 1.5, 5);
+        if (this.activeChase) {
+          this.activeChase.accentColor = '#06b6d4';
+          this.activeChase.subtitle = 'Laser Gate 1 is down! Sprint forward through the speed boost!';
+        }
+      } else if (this.tunnelStage === 1) {
+        this.tunnelStage = 2;
+        this.activeSwitchPos = null;
+        this.world.setObjectiveBeacon(0, -28, true, '#ffc857');
+        this.spawnCoinTrail(this.px, this.pz, 0, -27.5, 6);
+        if (this.activeChase) {
+          this.activeChase.accentColor = '#ffc857';
+          this.activeChase.subtitle = 'ALL GATES DOWN! Run into the GOLDEN EXIT to enter Freddy’s Diner!';
+        }
+        this.showStoryBeat(
+          'Ahmed',
+          'Both laser gates are down! Dive into the golden exit ahead to burst into Freddy’s Diner!',
+          '#ffc857',
+          KID_PORTRAIT_URL,
+          3.4,
+        );
+      }
+      this.emitHud();
+      return;
+    }
+
+    // Factory / Diner room switch: instantly launch the room's duel right behind the opening door!
+    this.activeSwitchPos = null;
+    this.activeChase = null;
+    const enc = this.getCurrentEncounter();
+    if (enc) {
+      this.startCurrentEncounter(enc);
+    }
+  }
+
+  public openWorkshop(): void {
+    if (this.phase !== 'playing' || this.encounterStage !== 'explore') return;
+    this.phase = 'upgrade';
+    this.heldKeys.clear();
+    this.analogX = 0;
+    this.analogY = 0;
+    this.rerollCost = 15;
+    this.speechBubbles = [];
+    characterVoices.stop();
+    this.rollShopOffers();
+    synthAudio.playUiTick();
+    this.emitHud();
+  }
+
+  public closeWorkshop(): void {
+    if (this.phase !== 'upgrade') return;
     synthAudio.unlock();
-    synthAudio.playWaveClear();
-    this.endless = true;
-    this.openUpgradeShop();
+    synthAudio.setMusicActive(true);
+    synthAudio.playUiTick();
+    this.phase = 'playing';
+    this.emitHud();
   }
 
   public togglePause(): void {
@@ -824,6 +1063,7 @@ export class SkylineSparkEngine {
       this.analogY = 0;
       synthAudio.setMusicActive(false);
       synthAudio.stopSpeech();
+      characterVoices.stop();
       synthAudio.playUiTick();
       this.emitHud();
     } else if (this.phase === 'paused') {
@@ -841,9 +1081,20 @@ export class SkylineSparkEngine {
     this.clearPickups();
     this.callouts = [];
     this.speechBubbles = [];
+    this.storyBeat = null;
+    this.activeChase = null;
+    this.roomSwitchState = 'none';
+    this.activeSwitchPos = null;
+    this.world.configureSwitchAndDoor(null);
+    this.world.setSurgeWallZ(34, false);
+    this.world.setChaseBeam(false);
+    this.world.setObjectiveBeacon(0, 0, false);
     this.setActivePowerup(null);
+    if (this.campaignId === 'tunnel') {
+      this.applyCampaignVisuals('poppy');
+    }
     this.px = 0;
-    this.pz = 0;
+    this.pz = 14;
     this.py = 0;
     this.pFacing = 0.45;
     this.phase = 'title';
@@ -851,6 +1102,7 @@ export class SkylineSparkEngine {
     this.analogX = 0;
     this.analogY = 0;
     synthAudio.stopSpeech();
+    characterVoices.stop();
     synthAudio.setHorrorIntensity(0);
     synthAudio.setMusicActive(false);
     this.emitHud();
@@ -870,7 +1122,7 @@ export class SkylineSparkEngine {
 
     if (id === 'neon_shielding') {
       this.maxHp += 25;
-      this.hp = Math.min(this.maxHp, this.hp + 45);
+      this.hp = Math.min(this.maxHp, this.hp + 50);
     }
 
     synthAudio.playUpgradeSelect();
@@ -888,23 +1140,6 @@ export class SkylineSparkEngine {
     this.rerollCost += 10;
     synthAudio.playUiTick();
     this.rollShopOffers();
-    this.emitHud();
-  }
-
-  public startNextWave(): void {
-    if (this.phase !== 'upgrade') return;
-    synthAudio.unlock();
-    synthAudio.setMusicActive(true);
-    synthAudio.playUiTick();
-    this.wave += 1;
-    // In Endless mode, each new wave advances onto a fresh city block!
-    if (this.endless) {
-      this.cityBlock += 1;
-      this.world.setCityBlock(this.cityBlock);
-    }
-    this.phase = 'playing';
-    this.hp = Math.min(this.maxHp, this.hp + 20);
-    this.spawnLevelWave(this.level, this.wave);
     this.emitHud();
   }
 
@@ -940,8 +1175,22 @@ export class SkylineSparkEngine {
         this.exoShield = 0;
       }
       synthAudio.playPowerupPickup(!!def.rare);
-      this.spawnShockwave(this.px, this.pz, 0.5, def.rare ? 6.0 : 3.8, new THREE.Color(def.color), 0.45);
-      this.spawnParticles(this.px, 1.3, this.pz, def.rare ? 32 : 18, new THREE.Color(def.color), 7.5);
+      this.spawnShockwave(
+        this.px,
+        this.pz,
+        0.5,
+        def.rare ? 6.0 : 3.8,
+        new THREE.Color(def.color),
+        0.45,
+      );
+      this.spawnParticles(
+        this.px,
+        1.3,
+        this.pz,
+        def.rare ? 32 : 18,
+        new THREE.Color(def.color),
+        7.5,
+      );
       this.addCallout(
         def.rare ? `RARE: ${def.label.toUpperCase()}!` : `${def.label.toUpperCase()}!`,
         def.color,
@@ -950,6 +1199,14 @@ export class SkylineSparkEngine {
         this.pz,
         def.rare ? 1.45 : 1.25,
       );
+
+      // Context-reactive voice: ONLY if an opponent is present in the room and interacting with Ahmed
+      if (this.enemies.length > 0 && this.phase === 'playing') {
+        const active = this.enemies[0];
+        if (active.hp > 0 && Math.hypot(active.x - this.px, active.z - this.pz) < 20) {
+          this.triggerCharacterVoice(active, 'powerup', true, type);
+        }
+      }
     } else {
       this.powerupTimer = 0;
       this.exoShield = 0;
@@ -958,8 +1215,8 @@ export class SkylineSparkEngine {
   }
 
   private spawnPowerupPickup(type: PowerupType, x: number, z: number): void {
-    const clampedX = Math.max(-WORLD_HALF_SIZE + 4, Math.min(WORLD_HALF_SIZE - 4, x));
-    const clampedZ = Math.max(-WORLD_HALF_SIZE + 4, Math.min(WORLD_HALF_SIZE - 4, z));
+    const clampedX = Math.max(-WORLD_HALF_SIZE + 4.5, Math.min(WORLD_HALF_SIZE - 4.5, x));
+    const clampedZ = Math.max(-WORLD_HALF_SIZE + 4.5, Math.min(WORLD_HALF_SIZE - 4.5, z));
     const mesh = createPowerupMesh(type, this.textures);
     mesh.position.set(clampedX, 0, clampedZ);
     this.scene.add(mesh);
@@ -973,35 +1230,22 @@ export class SkylineSparkEngine {
     });
   }
 
-  private spawnRandomCityPowerup(forceRare = false, nearX?: number, nearZ?: number): void {
-    if (this.pickups.length >= 6) return;
-    const rareChance = 0.16 + this.upgradeLevels.power_battery * 0.05;
+  private spawnCampaignPowerup(forceRare = false, nearX?: number, nearZ?: number): void {
+    if (this.pickups.length >= 5) return;
+    const rareChance = 0.18 + this.upgradeLevels.power_battery * 0.05;
     const commons: PowerupType[] = ['muscles', 'flight', 'lightsaber', 'eyelaser'];
     const type: PowerupType =
       forceRare || Math.random() < rareChance
         ? 'exoskeleton'
         : commons[Math.floor(Math.random() * commons.length)];
 
-    let x = nearX ?? 0;
-    let z = nearZ ?? 0;
+    let x = nearX ?? this.px;
+    let z = nearZ ?? this.pz;
     if (nearX === undefined || nearZ === undefined) {
-      if (type === 'exoskeleton') {
-        const horrorSpots: [number, number][] = [
-          [21, -21],
-          [-21, 21],
-          [21, 21],
-        ];
-        const spot = horrorSpots[Math.floor(Math.random() * horrorSpots.length)];
-        x = spot[0] + (Math.random() - 0.5) * 6;
-        z = spot[1] + (Math.random() - 0.5) * 6;
-        this.bannerText = 'Rare Robot Exoskeleton Dropped in the City!';
-        this.bannerTimer = 3.0;
-      } else {
-        const angle = Math.random() * Math.PI * 2;
-        const dist = 7 + Math.random() * 18;
-        x = this.px + Math.cos(angle) * dist;
-        z = this.pz + Math.sin(angle) * dist;
-      }
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 6 + Math.random() * 9;
+      x = this.px + Math.cos(angle) * dist;
+      z = this.pz + Math.sin(angle) * dist;
     }
     this.spawnPowerupPickup(type, x, z);
   }
@@ -1009,8 +1253,8 @@ export class SkylineSparkEngine {
   private updatePickups(dt: number): void {
     this.powerupSpawnTimer -= dt;
     if (this.powerupSpawnTimer <= 0 && this.phase === 'playing') {
-      this.powerupSpawnTimer = 9.0;
-      this.spawnRandomCityPowerup(false);
+      this.powerupSpawnTimer = this.encounterStage === 'boss' ? 10.5 : 13.5;
+      this.spawnCampaignPowerup(false);
     }
 
     for (let i = this.pickups.length - 1; i >= 0; i--) {
@@ -1023,7 +1267,7 @@ export class SkylineSparkEngine {
       }
 
       const dist = Math.hypot(this.px - p.x, this.pz - p.z);
-      if (dist < 1.7) {
+      if (dist < 1.75) {
         this.setActivePowerup(p.type);
         this.scene.remove(p.mesh);
         this.pickups.splice(i, 1);
@@ -1049,8 +1293,13 @@ export class SkylineSparkEngine {
       return;
     }
 
+    if (code === 'KeyU' && this.phase === 'playing' && this.encounterStage === 'explore') {
+      this.openWorkshop();
+      return;
+    }
+
     if (this.phase === 'title' && (code === 'Enter' || code === 'Space')) {
-      this.startNewRun();
+      this.startCampaign(this.campaignId);
       return;
     }
 
@@ -1074,6 +1323,18 @@ export class SkylineSparkEngine {
     this.heldKeys.clear();
     this.analogX = 0;
     this.analogY = 0;
+    characterVoices.stop();
+    synthAudio.stopSpeech();
+  };
+
+  private handleVisibilityChange = () => {
+    if (document.hidden) {
+      this.heldKeys.clear();
+      this.analogX = 0;
+      this.analogY = 0;
+      characterVoices.stop();
+      synthAudio.stopSpeech();
+    }
   };
 
   private handlePointerDown = (e: PointerEvent) => {
@@ -1134,6 +1395,7 @@ export class SkylineSparkEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     window.addEventListener('resize', this.handleResize);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('contextmenu', this.handleContextMenu);
@@ -1141,308 +1403,79 @@ export class SkylineSparkEngine {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
 
-  // --- 6-Level Campaign Spawning (Poppy Playtime Antagonists + FNaF Animatronics!) ---
+  // --- Campaign 1-on-1 Room Encounter Spawning ---
 
-  private spawnLevelWave(levelId: number, waveNum: number): void {
+  private startCurrentEncounter(enc: CampaignEncounterDef): void {
+    this.world.setObjectiveBeacon(enc.triggerX, enc.triggerZ, false);
+    this.encounterStage = enc.isFinalBoss ? 'boss' : 'fighting';
+    this.currentRoomName = enc.roomName;
     this.clearProjectiles();
-    const spawnList: EnemyKind[] = [];
-    const difficulty = this.endless ? levelId + waveNum * 0.6 : levelId + (waveNum - 1) * 0.4;
-    const isHorrorLvl = this.getCurrentLevelDef().lightingPreset === 'horror';
 
-    if (this.endless) {
-      this.bannerText = `ENDLESS BRAWL · WAVE ${waveNum}`;
-      const bossPool: EnemyKind[] = ['mommy', 'catnap', 'huggy', 'kissy', 'freddy'];
-      const b1 = bossPool[waveNum % bossPool.length];
-      spawnList.push(b1, 'boxy', 'yarnaby', 'foxy', 'bonnie', 'chica');
-      synthAudio.playMonsterGrowl(true);
-      this.spawnRandomCityPowerup(true);
-    } else if (levelId === 1) {
-      // Level 1: Sunny City Plaza (Bright Daylight!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 1 · BOXY BOO, BONNIE, CHICA & FOXY!';
-        spawnList.push('boxy', 'bonnie', 'chica', 'foxy');
-        this.spawnPowerupPickup('lightsaber', this.px + 5.0, this.pz - 3.5);
-        this.spawnPowerupPickup('muscles', this.px - 5.0, this.pz - 3.5);
-        this.spawnPowerupPickup('eyelaser', this.px + 10, this.pz - 9);
-        this.spawnPowerupPickup('flight', this.px - 10, this.pz - 9);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'BOSS WAVE · MOMMY LONG LEGS ARRIVES!';
-        synthAudio.playMonsterGrowl(true);
-        spawnList.push('mommy', 'boxy', 'chica', 'bonnie');
-        this.spawnRandomCityPowerup(false, this.px + 5.5, this.pz - 4.5);
-      }
-    } else if (levelId === 2) {
-      // Level 2: Toy Town Avenue (Bright Daylight!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 2 · YARNABY & BOXY BOO INVADE TOY TOWN!';
-        spawnList.push('yarnaby', 'boxy', 'foxy', 'chica', 'zombie');
-        this.spawnPowerupPickup('eyelaser', this.px + 5.5, this.pz - 3);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'BOSS WAVE · FREDDY FAZBEAR TAKES THE STREET!';
-        synthAudio.playMonsterGrowl(true);
-        spawnList.push('freddy', 'yarnaby', 'foxy', 'bonnie');
-        this.spawnRandomCityPowerup(false, this.px - 5.5, this.pz - 4.5);
-      }
-    } else if (levelId === 3) {
-      // Level 3: Twilight Crossroads (Spooky Twilight Horror!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 3 · TWILIGHT STREETS AMBUSH!';
-        spawnList.push('yarnaby', 'boxy', 'bonnie', 'crawler', 'wraith');
-        this.spawnPowerupPickup('lightsaber', this.px - 5.5, this.pz + 3);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'BOSS WAVE · HUGGY WUGGY HUNTS IN TWILIGHT!';
-        synthAudio.playMonsterGrowl(true);
-        if (isHorrorLvl) this.triggerLightningFlash();
-        spawnList.push('huggy', 'boxy', 'wraith', 'crawler');
-        this.spawnRandomCityPowerup(false, this.px + 5, this.pz + 4.5);
-      }
-    } else if (levelId === 4) {
-      // Level 4: Rainbow Park Block (Bright Daylight!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 4 · RAINBOW PARK TOY SHOWDOWN!';
-        spawnList.push('yarnaby', 'boxy', 'chica', 'foxy', 'brute');
-        this.spawnPowerupPickup('muscles', this.px + 5.5, this.pz - 4);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'BOSS WAVE · KISSY MISSY JOINS THE FIGHT!';
-        synthAudio.playMonsterGrowl(true);
-        spawnList.push('kissy', 'yarnaby', 'boxy', 'chica');
-        this.spawnRandomCityPowerup(false, this.px - 5, this.pz + 4);
-      }
-    } else if (levelId === 5) {
-      // Level 5: Midnight Toy Factory (Spooky Twilight Horror!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 5 · MIDNIGHT TOY FACTORY BREACH!';
-        spawnList.push('boxy', 'yarnaby', 'foxy', 'bonnie', 'wraith');
-        this.spawnPowerupPickup('flight', this.px - 5.5, this.pz - 3);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'DUAL BOSS · CATNAP & MOMMY LONG LEGS!';
-        synthAudio.playMonsterGrowl(true);
-        if (isHorrorLvl) this.triggerLightningFlash();
-        spawnList.push('catnap', 'mommy', 'boxy', 'crawler');
-        this.spawnRandomCityPowerup(true, this.px, this.pz - 6);
-      }
-    } else {
-      // Level 6: Starlight Showdown Finale (Spooky Twilight Horror!)
-      if (waveNum === 1) {
-        this.bannerText = 'LV 6 · POPPY PLAYTIME & FNAF ALL-STARS!';
-        spawnList.push('mommy', 'yarnaby', 'boxy', 'foxy', 'bonnie', 'chica');
-        this.spawnPowerupPickup('lightsaber', this.px + 5.5, this.pz - 3);
-        this.spawnRandomCityPowerup(true);
-      } else {
-        this.bannerText = 'FINAL BOSS · HUGGY, CATNAP & FREDDY!';
-        synthAudio.playMonsterGrowl(true);
-        if (isHorrorLvl) this.triggerLightningFlash();
-        spawnList.push('huggy', 'catnap', 'freddy', 'yarnaby', 'boxy');
-        this.spawnRandomCityPowerup(true, this.px, this.pz - 6);
-      }
+    const enemy = this.spawnCampaignOpponent(enc);
+
+    synthAudio.playMonsterGrowl(!!enc.isFinalBoss || !!enc.isMiniBoss);
+    synthAudio.setHorrorIntensity(enc.isFinalBoss ? 0.92 : enc.isMiniBoss ? 0.65 : 0.45);
+    this.shakeIntensity = Math.max(this.shakeIntensity, enc.isFinalBoss ? 0.55 : 0.25);
+
+    this.bannerText = enc.isFinalBoss
+      ? `CHAPTER ${this.getCampaignDef().chapterNumber} BOSS: ${enc.name.toUpperCase()}!`
+      : `${enc.roomName.toUpperCase()} — ${enc.name.toUpperCase()} APPEARS!`;
+    this.bannerTimer = 3.6;
+
+    // Guaranteed helpful powerup drop when a duel starts (Rare Exoskeleton for the Chapter Boss!)
+    if (enc.isFinalBoss) {
+      this.spawnPowerupPickup('exoskeleton', this.px + (this.px > 0 ? -5.5 : 5.5), this.pz + 3.0);
+    } else if (this.pickups.length < 2) {
+      this.spawnCampaignPowerup(false, this.px + (Math.random() > 0.5 ? 5.5 : -5.5), this.pz + 2.5);
     }
-    this.bannerTimer = 3.2;
 
-    spawnList.forEach((kind, idx) => {
-      const angle = (idx / spawnList.length) * Math.PI * 2 + 0.55;
-      const isBossKind =
-        kind === 'huggy' ||
-        kind === 'kissy' ||
-        kind === 'freddy' ||
-        kind === 'mommy' ||
-        kind === 'catnap';
-      const dist = isBossKind ? 12.5 : 9.5 + (idx % 3) * 3.0;
-      const sx = Math.max(
-        -WORLD_HALF_SIZE + 3.5,
-        Math.min(WORLD_HALF_SIZE - 3.5, this.px + Math.cos(angle) * dist),
-      );
-      const sz = Math.max(
-        -WORLD_HALF_SIZE + 3.5,
-        Math.min(WORLD_HALF_SIZE - 3.5, this.pz + Math.sin(angle) * dist),
-      );
-      this.spawnEnemy(kind, sx, sz, difficulty);
-    });
+    // Character speaks their room-entry challenge now that they are present facing Ahmed!
+    this.triggerCharacterVoice(enemy, 'encounter', true);
+    this.emitHud();
   }
 
-  private spawnEnemy(kind: EnemyKind, x: number, z: number, difficulty: number): void {
+  private spawnCampaignOpponent(enc: CampaignEncounterDef): EnemyEntity {
+    const kind: EnemyKind = enc.kind;
     const rig = createEnemyRig(kind, this.textures);
-    rig.root.position.set(x, 0, z);
+    rig.root.position.set(enc.spawnX, 0, enc.spawnZ);
     this.scene.add(rig.root);
 
-    const hpScale = 1 + (difficulty - 1) * 0.14;
-    const specs: Record<
-      EnemyKind,
-      {
-        hp: number;
-        radius: number;
-        speed: number;
-        name: string;
-        bossColor: string;
-        isBoss: boolean;
-        teleType: 'cone' | 'circle' | 'line';
-        teleR: number;
-      }
+    const teleConfig: Record<
+      CampaignEnemyKind,
+      { radius: number; teleType: 'cone' | 'circle' | 'line'; teleR: number }
     > = {
-      zombie: {
-        hp: 46,
-        radius: 0.72,
-        speed: 3.1,
-        name: 'Street Zombie',
-        bossColor: '#56a36c',
-        isBoss: false,
-        teleType: 'cone',
-        teleR: 2.5,
-      },
-      crawler: {
-        hp: 52,
-        radius: 0.76,
-        speed: 4.8,
-        name: 'Shadow Stalker',
-        bossColor: '#ff4d6d',
-        isBoss: false,
-        teleType: 'cone',
-        teleR: 2.8,
-      },
-      wraith: {
-        hp: 50,
-        radius: 0.75,
-        speed: 3.6,
-        name: 'Phantom Wraith',
-        bossColor: '#c084fc',
-        isBoss: false,
-        teleType: 'line',
-        teleR: 9.0,
-      },
-      brute: {
-        hp: 125,
-        radius: 1.15,
-        speed: 2.6,
-        name: 'Slime Brute',
-        bossColor: '#a3e635',
-        isBoss: false,
-        teleType: 'circle',
-        teleR: 3.6,
-      },
-      freddy: {
-        hp: 310,
-        radius: 1.2,
-        speed: 3.3,
-        name: 'Freddy Fazbear',
-        bossColor: '#f59e0b',
-        isBoss: true,
-        teleType: 'circle',
-        teleR: 4.3,
-      },
-      chica: {
-        hp: 76,
-        radius: 0.85,
-        speed: 3.5,
-        name: 'Chica',
-        bossColor: '#eab308',
-        isBoss: false,
-        teleType: 'line',
-        teleR: 8.8,
-      },
-      foxy: {
-        hp: 72,
-        radius: 0.84,
-        speed: 5.2,
-        name: 'Foxy the Pirate',
-        bossColor: '#ef4444',
-        isBoss: false,
-        teleType: 'line',
-        teleR: 6.5,
-      },
-      bonnie: {
-        hp: 90,
-        radius: 0.9,
-        speed: 3.55,
-        name: 'Bonnie',
-        bossColor: '#818cf8',
-        isBoss: false,
-        teleType: 'circle',
-        teleR: 3.4,
-      },
-      huggy: {
-        hp: 340,
-        radius: 1.3,
-        speed: 3.55,
-        name: 'Huggy Wuggy',
-        bossColor: '#3b82f6',
-        isBoss: true,
-        teleType: 'circle',
-        teleR: 4.5,
-      },
-      kissy: {
-        hp: 320,
-        radius: 1.25,
-        speed: 4.0,
-        name: 'Kissy Missy',
-        bossColor: '#f472b6',
-        isBoss: true,
-        teleType: 'circle',
-        teleR: 4.3,
-      },
-      mommy: {
-        hp: 310,
-        radius: 1.2,
-        speed: 3.9,
-        name: 'Mommy Long Legs',
-        bossColor: '#ec4899',
-        isBoss: true,
-        teleType: 'circle',
-        teleR: 4.6,
-      },
-      catnap: {
-        hp: 350,
-        radius: 1.28,
-        speed: 3.7,
-        name: 'CatNap',
-        bossColor: '#a855f7',
-        isBoss: true,
-        teleType: 'circle',
-        teleR: 4.8,
-      },
-      boxy: {
-        hp: 86,
-        radius: 0.92,
-        speed: 4.1,
-        name: 'Boxy Boo',
-        bossColor: '#ef4444',
-        isBoss: false,
-        teleType: 'circle',
-        teleR: 3.4,
-      },
-      yarnaby: {
-        hp: 82,
-        radius: 0.88,
-        speed: 4.85,
-        name: 'Yarnaby',
-        bossColor: '#facc15',
-        isBoss: false,
-        teleType: 'line',
-        teleR: 6.0,
-      },
+      boxy: { radius: 0.96, teleType: 'circle', teleR: 3.6 },
+      yarnaby: { radius: 0.92, teleType: 'line', teleR: 6.4 },
+      kissy: { radius: 1.25, teleType: 'circle', teleR: 4.4 },
+      huggy: { radius: 1.32, teleType: 'circle', teleR: 4.6 },
+      mommy: { radius: 1.22, teleType: 'circle', teleR: 4.7 },
+      catnap: { radius: 1.3, teleType: 'circle', teleR: 4.9 },
+      prototype: { radius: 1.62, teleType: 'circle', teleR: 5.5 },
+      chica: { radius: 0.92, teleType: 'line', teleR: 9.2 },
+      bonnie: { radius: 0.96, teleType: 'circle', teleR: 3.7 },
+      foxy: { radius: 0.92, teleType: 'line', teleR: 7.2 },
+      freddy: { radius: 1.28, teleType: 'circle', teleR: 4.5 },
+      springtrap: { radius: 1.48, teleType: 'circle', teleR: 5.3 },
     };
-    const spec = specs[kind];
-    const maxHp = Math.round(spec.hp * hpScale);
+
+    const cfg = teleConfig[enc.kind];
 
     let teleGeo: THREE.BufferGeometry;
-    if (spec.teleType === 'cone') {
-      teleGeo = new THREE.CircleGeometry(spec.teleR, 18, -Math.PI * 0.26, Math.PI * 0.52);
+    if (cfg.teleType === 'cone') {
+      teleGeo = new THREE.CircleGeometry(cfg.teleR, 18, -Math.PI * 0.26, Math.PI * 0.52);
       teleGeo.rotateX(-Math.PI / 2);
       teleGeo.rotateY(-Math.PI / 2);
-    } else if (spec.teleType === 'line') {
-      teleGeo = new THREE.PlaneGeometry(0.58, spec.teleR);
-      teleGeo.translate(0, 0, spec.teleR / 2);
+    } else if (cfg.teleType === 'line') {
+      teleGeo = new THREE.PlaneGeometry(0.66, cfg.teleR);
+      teleGeo.translate(0, 0, cfg.teleR / 2);
       teleGeo.rotateX(-Math.PI / 2);
     } else {
-      teleGeo = new THREE.CircleGeometry(spec.teleR, 28);
+      teleGeo = new THREE.CircleGeometry(cfg.teleR, 28);
       teleGeo.rotateX(-Math.PI / 2);
     }
 
     const telegraphFillMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(spec.bossColor),
+      color: new THREE.Color(enc.accentColor),
       transparent: true,
       opacity: 0.36,
       side: THREE.DoubleSide,
@@ -1452,86 +1485,94 @@ export class SkylineSparkEngine {
       polygonOffsetUnits: -2,
     });
     const telegraphMesh = new THREE.Mesh(teleGeo, telegraphFillMat);
-    telegraphMesh.position.set(x, 0.04, z);
+    telegraphMesh.position.set(enc.spawnX, 0.04, enc.spawnZ);
     telegraphMesh.visible = false;
     this.scene.add(telegraphMesh);
 
-    const isLargeMinion =
-      kind === 'chica' ||
-      kind === 'foxy' ||
-      kind === 'bonnie' ||
-      kind === 'boxy' ||
-      kind === 'yarnaby';
-    const barW = kind === 'brute' || isLargeMinion ? 1.35 : 1.05;
     const hpBarBg = new THREE.Mesh(
-      new THREE.PlaneGeometry(barW, 0.14),
+      new THREE.PlaneGeometry(1.3, 0.14),
       new THREE.MeshBasicMaterial({ color: 0x10111a, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
     );
     const hpBarFill = new THREE.Mesh(
-      new THREE.PlaneGeometry(barW - 0.06, 0.08),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(spec.bossColor), side: THREE.DoubleSide }),
+      new THREE.PlaneGeometry(1.24, 0.08),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(enc.accentColor), side: THREE.DoubleSide }),
     );
     hpBarFill.position.z = 0.01;
     hpBarBg.add(hpBarFill);
-    hpBarBg.position.set(0, kind === 'boxy' ? 3.2 : isLargeMinion ? 2.75 : kind === 'brute' ? 2.6 : 2.15, 0);
-    hpBarBg.visible = !spec.isBoss;
+    hpBarBg.visible = false; // Displayed cleanly in the unobstructed bottom-center HUD dock!
     rig.root.add(hpBarBg);
 
-    this.spawnParticles(x, 1.0, z, 12, new THREE.Color(spec.bossColor), 3.4);
+    this.spawnParticles(enc.spawnX, 1.4, enc.spawnZ, enc.isFinalBoss ? 34 : 18, new THREE.Color(enc.accentColor), 5.6);
+    this.spawnShockwave(enc.spawnX, enc.spawnZ, 0.4, enc.isFinalBoss ? 6.5 : 3.8, new THREE.Color(enc.accentColor), 0.45);
 
     const newEnemy: EnemyEntity = {
       id: this.nextEntityId++,
-      kind,
-      name: spec.name,
-      bossColor: spec.bossColor,
-      isBoss: spec.isBoss,
+      kind: enc.kind,
+      name: enc.name,
+      bossColor: enc.accentColor,
+      isBoss: true, // Every 1-on-1 campaign duel uses the crisp bottom-dock opponent bar!
+      isFinalBoss: !!enc.isFinalBoss,
+      enraged: false,
+      halfHpSpoken: false,
+      damageScale: enc.damageScale,
       rig,
-      x,
-      z,
+      x: enc.spawnX,
+      z: enc.spawnZ,
       vx: 0,
       vz: 0,
-      facing: Math.atan2(this.px - x, this.pz - z),
-      hp: maxHp,
-      maxHp,
-      radius: spec.radius,
-      speed: spec.speed,
+      facing: Math.atan2(this.px - enc.spawnX, this.pz - enc.spawnZ),
+      hp: enc.hp,
+      maxHp: enc.hp,
+      radius: cfg.radius,
+      speed: enc.speed,
       state: 'approach',
       stateTimer: 0,
-      attackCooldown: 0.85 + Math.random() * 0.85,
+      attackCooldown: 1.05,
       hitFlash: 0,
       squash: 0,
       attackAngle: 0,
       attackSubMode: 0,
       telegraphMesh,
       telegraphFillMat,
-      telegraphRadius: spec.teleR,
-      telegraphType: spec.teleType,
+      telegraphRadius: cfg.teleR,
+      telegraphType: cfg.teleType,
       perfectDodgeAwarded: false,
       hpBarBg,
       hpBarFill,
     };
     this.enemies.push(newEnemy);
-
-    if (spec.isBoss) {
-      this.triggerMonsterSpeech(newEnemy, true);
-    }
+    return newEnemy;
   }
 
-  private getCityBlockName(blockNum: number): string {
-    const idx = ((Math.max(1, blockNum) - 1) % CITY_BLOCK_NAMES.length + CITY_BLOCK_NAMES.length) % CITY_BLOCK_NAMES.length;
-    return CITY_BLOCK_NAMES[idx];
-  }
+  private triggerCharacterVoice(
+    enemy: EnemyEntity,
+    trigger: VoiceTrigger,
+    priority = false,
+    powerup?: PowerupType,
+  ): void {
+    // Strictly only speak when the character is actively present, alive, and interacting with Ahmed!
+    if (this.phase !== 'playing' || enemy.hp <= 0 || !this.enemies.includes(enemy)) return;
+    if (trigger !== 'encounter' && Math.hypot(enemy.x - this.px, enemy.z - this.pz) > 20) return;
 
-  private triggerMonsterSpeech(enemy: EnemyEntity, priority = false): void {
-    const lines = MONSTER_DIALOGUE[enemy.kind];
-    if (!lines || lines.length === 0) return;
-    const text = lines[Math.floor(Math.random() * lines.length)];
-    // Remove previous bubble from the same monster
+    const text = characterVoices.getReactiveLine(enemy.kind, trigger, powerup);
+    if (!text) return;
+
     this.speechBubbles = this.speechBubbles.filter((b) => b.enemyId !== enemy.id);
-    if (this.speechBubbles.length >= 2) {
+    if (this.speechBubbles.length >= 1) {
       this.speechBubbles.shift();
     }
-    const headHeight = enemy.isBoss ? 3.9 : enemy.kind === 'boxy' ? 3.5 : 2.8;
+
+    const headHeight =
+      enemy.kind === 'prototype'
+        ? 4.9
+        : enemy.kind === 'springtrap'
+          ? 4.2
+          : enemy.kind === 'huggy' || enemy.kind === 'kissy' || enemy.kind === 'mommy' || enemy.kind === 'catnap'
+            ? 4.0
+            : enemy.kind === 'boxy'
+              ? 3.5
+              : 3.1;
+
     this.speechBubbles.push({
       id: this.nextEntityId++,
       enemyId: enemy.id,
@@ -1542,24 +1583,14 @@ export class SkylineSparkEngine {
       wy: headHeight,
       wz: enemy.z,
       age: 0,
-      maxAge: enemy.isBoss ? 3.4 : 2.7,
+      maxAge: priority ? 3.5 : 2.8,
     });
-    synthAudio.speakMonsterLine(enemy.kind, text, priority);
+
+    characterVoices.speakCharacter(enemy.kind, text, synthAudio.isMuted(), priority, enemy.id);
   }
 
   private updateSpeechBubbles(dt: number): void {
-    this.monsterTalkTimer -= dt;
-    if (this.monsterTalkTimer <= 0 && this.enemies.length > 0 && this.phase === 'playing') {
-      this.monsterTalkTimer = 4.2 + Math.random() * 2.8;
-      // Prefer nearby visible boss or iconic antagonist
-      const candidates = this.enemies
-        .filter((e) => Math.hypot(e.x - this.px, e.z - this.pz) < 18)
-        .sort((a, b) => Number(b.isBoss) - Number(a.isBoss));
-      const speaker = candidates[0] || this.enemies[Math.floor(Math.random() * this.enemies.length)];
-      if (speaker) {
-        this.triggerMonsterSpeech(speaker, speaker.isBoss);
-      }
-    }
+    this.reactionVoiceCooldown = Math.max(0, this.reactionVoiceCooldown - dt);
 
     for (let i = this.speechBubbles.length - 1; i >= 0; i--) {
       const b = this.speechBubbles[i];
@@ -1569,64 +1600,11 @@ export class SkylineSparkEngine {
         b.wx = ent.x;
         b.wz = ent.z;
       }
+      // Immediately clear bubble if character is no longer present!
       if (b.age >= b.maxAge || !ent) {
         this.speechBubbles.splice(i, 1);
       }
     }
-  }
-
-  private crossToNextCityBlock(dir: 'north' | 'south' | 'east' | 'west'): void {
-    this.blockCrossCooldown = 1.6;
-    this.cityBlock += 1;
-    this.world.setCityBlock(this.cityBlock);
-    const blockName = this.getCityBlockName(this.cityBlock);
-
-    // Smoothly enter the opposite avenue on the brand-new City Block!
-    if (dir === 'north') {
-      this.pz = WORLD_HALF_SIZE - 4.2;
-      this.px = Math.max(-4.5, Math.min(4.5, this.px));
-    } else if (dir === 'south') {
-      this.pz = -WORLD_HALF_SIZE + 4.2;
-      this.px = Math.max(-4.5, Math.min(4.5, this.px));
-    } else if (dir === 'east') {
-      this.px = -WORLD_HALF_SIZE + 4.2;
-      this.pz = Math.max(-4.5, Math.min(4.5, this.pz));
-    } else {
-      this.px = WORLD_HALF_SIZE - 4.2;
-      this.pz = Math.max(-4.5, Math.min(4.5, this.pz));
-    }
-
-    // Bring camera smoothly toward the new street entry
-    this.camFocus.set(this.px, 1.0, this.pz);
-
-    // Reposition pursuing monsters into the new block's central avenue so combat flows across blocks!
-    this.enemies.forEach((e, idx) => {
-      const ang = (idx / Math.max(1, this.enemies.length)) * Math.PI * 2;
-      const dist = 10 + (idx % 3) * 3.5;
-      e.x = Math.max(-22, Math.min(22, Math.cos(ang) * dist));
-      e.z = Math.max(-22, Math.min(22, Math.sin(ang) * dist));
-      e.rig.root.position.set(e.x, 0, e.z);
-    });
-
-    // Spawn a fresh super powerup on the newly entered city block!
-    this.spawnRandomCityPowerup(false, 0, 0);
-
-    synthAudio.playUpgradeSelect();
-    this.spawnShockwave(this.px, this.pz, 0.6, 5.2, new THREE.Color(0x4ee2c0), 0.45);
-    this.bannerText = `BLOCK ${this.cityBlock} · ${blockName.toUpperCase()}`;
-    this.bannerTimer = 2.6;
-    this.addCallout(`BLOCK ${this.cityBlock}!`, '#4ee2c0', this.px, 2.8, this.pz, 1.3);
-    this.emitHud();
-  }
-
-  private openUpgradeShop(): void {
-    this.phase = 'upgrade';
-    this.heldKeys.clear();
-    this.analogX = 0;
-    this.analogY = 0;
-    this.rerollCost = 15;
-    this.rollShopOffers();
-    this.emitHud();
   }
 
   private rollShopOffers(excludeId?: UpgradeId): void {
@@ -1646,7 +1624,7 @@ export class SkylineSparkEngine {
 
   private stepSimulation(dt: number): void {
     this.elapsed += dt;
-    this.updateCityStreetsAmbience(dt);
+    this.updateCampaignWorldAmbience(dt);
 
     if (this.phase === 'title') {
       this.updateTitlePose(dt);
@@ -1659,7 +1637,7 @@ export class SkylineSparkEngine {
     if (
       this.phase === 'paused' ||
       this.phase === 'upgrade' ||
-      this.phase === 'levelclear' ||
+      this.phase === 'chapterclear' ||
       this.phase === 'victory' ||
       this.phase === 'gameover'
     ) {
@@ -1675,6 +1653,15 @@ export class SkylineSparkEngine {
       if (this.bannerTimer <= 0) this.bannerText = null;
     }
 
+    if (this.storyBeatTimer > 0) {
+      this.storyBeatTimer -= dt;
+      if (this.storyBeatTimer <= 0) this.storyBeat = null;
+    }
+
+    this.sprintBoostTimer = Math.max(0, this.sprintBoostTimer - dt);
+    this.speedPadCooldown = Math.max(0, this.speedPadCooldown - dt);
+    this.chaseHazardCooldown = Math.max(0, this.chaseHazardCooldown - dt);
+
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.6);
@@ -1682,7 +1669,7 @@ export class SkylineSparkEngine {
       return;
     }
 
-    this.comboMaxTime = 4.2 + this.upgradeLevels.combo_magnet * 1.4;
+    this.comboMaxTime = 4.5 + this.upgradeLevels.combo_magnet * 1.4;
     if (this.combo > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
@@ -1696,7 +1683,7 @@ export class SkylineSparkEngine {
       if (this.activePowerup === 'exoskeleton') {
         this.exoBlasterTimer -= dt;
         if (this.exoBlasterTimer <= 0 && this.enemies.length > 0) {
-          this.exoBlasterTimer = 0.62;
+          this.exoBlasterTimer = 0.6;
           this.fireExoShoulderBlaster();
         }
       }
@@ -1712,7 +1699,7 @@ export class SkylineSparkEngine {
     this.novaBuffer = Math.max(0, this.novaBuffer - dt);
 
     this.updatePlayer(dt);
-    this.updateZoneAtmosphere(dt);
+    this.updateExplorationTrigger(dt);
     this.updatePickups(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
@@ -1724,145 +1711,170 @@ export class SkylineSparkEngine {
     this.updateSpeechBubbles(dt);
     this.updateCamera(dt);
 
-    // Wave / Level Clear Logic
-    if (this.enemies.length === 0 && this.phase === 'playing') {
-      for (const c of this.coins) {
-        if (c.active) c.age = Math.max(c.age, 1.0);
+    // Seamless Act Transition (Factory -> Underground Tunnel -> Freddy's Diner -> Victory)
+    if (this.chapterTransitionDelay > 0) {
+      this.chapterTransitionDelay -= dt;
+      if (this.chapterTransitionDelay <= 0) {
+        const nextAct = this.nextChapterPending;
+        this.nextChapterPending = null;
+        if (nextAct) {
+          // Seamless playable bridge — ZERO blocking modal!
+          this.startCampaign(nextAct, true);
+        } else {
+          this.phase = 'victory';
+          this.heldKeys.clear();
+          this.analogX = 0;
+          this.analogY = 0;
+          synthAudio.setHorrorIntensity(0);
+          characterVoices.stop();
+          synthAudio.stopSpeech();
+          this.emitHud();
+        }
       }
-      if (this.waveClearDelay <= 0) {
-        this.waveClearDelay = 1.25;
-        synthAudio.playWaveClear();
-        const lvlDef = this.getCurrentLevelDef();
-        const isLevelDone = !this.endless && this.wave >= lvlDef.wavesCount;
-        this.bannerText = isLevelDone ? `LEVEL ${this.level} CLEARED!` : `Wave ${this.wave} Cleared!`;
-        this.bannerTimer = 1.4;
-        this.spawnShockwave(this.px, this.pz, 0.5, 6.5, new THREE.Color(0x4ee2c0), 0.55);
-      } else {
-        this.waveClearDelay -= dt;
-        if (this.waveClearDelay <= 0) {
-          const lvlDef = this.getCurrentLevelDef();
-          if (!this.endless && this.wave >= lvlDef.wavesCount) {
-            this.saveCompletedLevel(this.level);
-            this.saveHighScore();
-            if (this.level >= VICTORY_LEVEL) {
-              this.phase = 'victory';
-            } else {
-              this.phase = 'levelclear';
-            }
-            this.heldKeys.clear();
-            this.analogX = 0;
-            this.analogY = 0;
-            this.emitHud();
-          } else {
-            this.openUpgradeShop();
+    }
+  }
+
+  private updateExplorationTrigger(dt: number): void {
+    if (this.phase !== 'playing' || this.chapterTransitionDelay > 0) {
+      return;
+    }
+
+    // 1. ACT 2: SECRET UNDERGROUND POWER TUNNEL ESCAPE LOOP!
+    if (this.campaignId === 'tunnel') {
+      // Smoothly arm Laser Gate 2 ONLY after Ahmed passes through opened Gate 1!
+      if (this.tunnelStage === 1 && this.roomSwitchState === 'opened' && this.pz <= 5.5) {
+        this.roomSwitchState = 'locked';
+        this.activeSwitchPos = { x: 3.4, z: -7.5 };
+        this.world.configureSwitchAndDoor({
+          switchX: 3.4,
+          switchZ: -7.5,
+          doorX: 0,
+          doorZ: -11.5,
+          doorRotY: 0,
+          accentColor: '#06b6d4',
+          doorWidth: 18.0,
+        });
+        this.world.setObjectiveBeacon(3.4, -7.5, true, '#06b6d4');
+        this.spawnCoinTrail(this.px, this.pz, 3.4, -7.5, 5);
+        if (this.activeChase) {
+          this.activeChase.subtitle = 'Step on the CYAN PAD ahead to shut off Laser Gate 2!';
+        }
+      }
+
+      // Advance the low-profile Red Plasma Wave behind Ahmed at a fair, suspenseful pace
+      const surgeSpd = this.tunnelStage === 2 ? 4.8 : 4.2;
+      this.surgeWallZ = Math.max(-22, this.surgeWallZ - surgeSpd * dt);
+      this.world.setSurgeWallZ(this.surgeWallZ, true);
+
+      // Update live tunnel escape progress (z: 28 -> -27)
+      if (this.activeChase) {
+        this.activeChase.progress = Math.max(0, Math.min(1, (28 - this.pz) / 55));
+      }
+
+      // If the plasma wave catches Ahmed, zap him gently forward with a speed boost!
+      if (this.pz >= this.surgeWallZ - 1.0 && this.chaseHazardCooldown <= 0) {
+        this.chaseHazardCooldown = 1.4;
+        this.damagePlayer(8, this.px, this.surgeWallZ + 2, false);
+        this.pvz = -15;
+        this.sprintBoostTimer = Math.max(this.sprintBoostTimer, 1.6);
+        this.addCallout('KEEP RUNNING!', '#ef4444', this.px, 2.4, this.pz, 1.15);
+      }
+
+      // Check Cyan Speed-Boost Floor Pads!
+      if (this.speedPadCooldown <= 0) {
+        for (const pad of this.world.tunnelSpeedPads) {
+          if (Math.hypot(this.px - pad.x, this.pz - pad.z) <= pad.r) {
+            this.speedPadCooldown = 0.85;
+            this.sprintBoostTimer = 2.4;
+            synthAudio.playSpeedPadBoost();
+            this.spawnShockwave(pad.x, pad.z, 0.4, 3.6, new THREE.Color(0x06b6d4), 0.35);
+            this.spawnParticles(this.px, 1.0, this.pz, 16, new THREE.Color(0x38bdf8), 7.2);
+            this.addCallout('SPEED BOOST!', '#38bdf8', this.px, 2.5, this.pz, 1.25);
+            break;
           }
         }
       }
-    }
-  }
 
-  private triggerLightningFlash(): void {
-    if (this.getCurrentLevelDef().lightingPreset !== 'horror') return;
-    this.lightningFlash = 0.72;
-    synthAudio.playThunder();
-  }
-
-  private updateZoneAtmosphere(dt: number): void {
-    const prevHorror = this.inHorrorZone;
-    const lvlDef = this.getCurrentLevelDef();
-    const isDaylight = lvlDef.lightingPreset === 'daylight';
-
-    if (this.appliedPreset !== lvlDef.lightingPreset) {
-      this.applyLightingPresetImmediate(lvlDef.lightingPreset, lvlDef.skyHex, lvlDef.fogDensity);
-    }
-
-    let nextZone = isDaylight ? 'Sunny City Plaza' : 'Twilight Crossroads';
-    let horror = false;
-    let targetHex = lvlDef.skyHex;
-    let targetFogDensity = lvlDef.fogDensity;
-
-    if (Math.abs(this.px) < 11 && Math.abs(this.pz) < 11) {
-      nextZone = isDaylight ? 'Sunny City Plaza' : 'Twilight Crossroads';
-      horror = false;
-    } else if (this.px < 0 && this.pz < 0) {
-      nextZone = isDaylight ? "Freddy's Corner" : "Freddy's Alley";
-      horror = false;
-      if (!isDaylight) targetHex = 0x1a1e38;
-    } else if (this.px >= 0 && this.pz < 0) {
-      nextZone = isDaylight ? 'Rainbow Park Block' : 'Misty Park Lane';
-      horror = !isDaylight;
-      if (!isDaylight) {
-        targetHex = 0x132638;
-        targetFogDensity = 0.0175;
-      }
-    } else if (this.px < 0 && this.pz >= 0) {
-      nextZone = isDaylight ? 'Toy Box Avenue' : 'Playtime Factory Block';
-      horror = !isDaylight;
-      if (!isDaylight) {
-        targetHex = 0x241638;
-        targetFogDensity = 0.018;
-      }
-    } else {
-      nextZone = isDaylight ? 'Arcade Promenade' : 'Starlight Alley';
-      horror = !isDaylight;
-      if (!isDaylight) {
-        targetHex = 0x1e153d;
-        targetFogDensity = 0.018;
-      }
-    }
-
-    this.zoneName = nextZone;
-    this.inHorrorZone = horror;
-
-    if (horror && !prevHorror) {
-      synthAudio.playMonsterGrowl(false);
-      this.addCallout('SPOOKY ZONE (+35% SCORE)', '#c084fc', this.px, 2.7, this.pz, 1.1);
-    }
-
-    if (isDaylight) {
-      // Standard Levels: Bright, cheerful daylight, crisp shadows, clear visibility!
-      this.lightningFlash = 0;
-      synthAudio.setHorrorIntensity(0);
-
-      _targetBg.setHex(targetHex);
-      (this.scene.background as THREE.Color).lerp(_targetBg, 1 - Math.exp(-5.0 * dt));
-      this.fog.color.copy(this.scene.background as THREE.Color);
-      this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 3.2, dt);
-
-      this.keyLight.intensity = THREE.MathUtils.damp(this.keyLight.intensity, 2.6, 4, dt);
-      this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, 0.58, 4, dt);
-    } else {
-      // Horror-Themed Levels: Moody twilight/night suspense, soft fog, warm streetlights, readable shadows!
-      let nearestBoss = 999;
-      for (const e of this.enemies) {
-        if (e.isBoss) {
-          nearestBoss = Math.min(nearestBoss, Math.hypot(e.x - this.px, e.z - this.pz));
+      // Check Laser Gate Switch Pads 1 & 2!
+      if (this.roomSwitchState === 'locked' && this.activeSwitchPos) {
+        const dSw = Math.hypot(this.px - this.activeSwitchPos.x, this.pz - this.activeSwitchPos.z);
+        if (dSw <= 2.9) {
+          this.triggerActiveSwitch();
+          return;
         }
       }
-      const bossThreat = nearestBoss < 16 ? Math.max(0, 1 - nearestBoss / 16) : 0;
-      const lowHpThreat = this.hp < this.maxHp * 0.35 ? 0.45 : 0;
-      const intensity = Math.min(1, (horror ? 0.48 : 0.16) + bossThreat * 0.5 + lowHpThreat);
-      synthAudio.setHorrorIntensity(intensity);
 
-      this.lightningTimer -= dt;
-      if (this.lightningTimer <= 0 && this.phase === 'playing') {
-        this.lightningTimer = 14 + Math.random() * 14;
-        this.triggerLightningFlash();
+      // Burst straight through the Golden Fazbear Portal into ACT 3!
+      if (this.tunnelStage === 2 && this.pz <= -25.2) {
+        this.saveCompletedCampaign('tunnel');
+        this.world.setSurgeWallZ(34, false);
+        this.world.setObjectiveBeacon(0, 0, false);
+        this.activeChase = null;
+        synthAudio.playBlastDoorOpen();
+        synthAudio.playWaveClear();
+        this.spawnShockwave(0, -28, 0.5, 9.0, new THREE.Color(0xffc857), 0.55);
+        this.spawnParticles(0, 1.8, -28, 40, new THREE.Color(0xf59e0b), 9.0);
+        this.nextChapterPending = 'fnaf';
+        this.chapterTransitionDelay = 0.65;
+        this.bannerText = 'ENTERING FREDDY FAZBEAR’S FAMILY DINER!';
+        this.bannerTimer = 2.6;
       }
-      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.5);
+      return;
+    }
 
-      _targetBg.setHex(targetHex);
-      if (this.lightningFlash > 0.05) {
-        _color.setHex(0x88a8e8);
-        _targetBg.lerp(_color, this.lightningFlash * 0.32);
+    // 2. FACTORY & DINER: QUICK CIRCUIT SWITCHES + LIVE CHASE HAZARDS + INSTANT ENCOUNTER!
+    if (this.encounterStage !== 'explore' && this.encounterStage !== 'chase') {
+      return;
+    }
+    const enc = this.getCurrentEncounter();
+    if (!enc) return;
+
+    // Live Chase Hazard Sweeping Beam (Mommy Long Legs Playcare / Foxy Pirate Cove)
+    if (this.encounterStage === 'chase' && this.roomSwitchState === 'locked' && this.activeSwitchPos) {
+      const sw = this.activeSwitchPos;
+      const distToSwitch = Math.hypot(this.px - sw.x, this.pz - sw.z);
+      if (this.activeChase) {
+        this.activeChase.progress = Math.max(0, Math.min(1, 1 - distToSwitch / 26));
       }
-      (this.scene.background as THREE.Color).lerp(_targetBg, 1 - Math.exp(-5.0 * dt));
-      this.fog.color.copy(this.scene.background as THREE.Color);
-      this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 3.2, dt);
 
-      const baseKey = horror ? 1.12 : 1.28;
-      this.keyLight.intensity = baseKey + this.lightningFlash * 1.45;
-      this.hemiLight.intensity = 0.48 + this.lightningFlash * 0.55;
+      this.chaseBeamAngle += dt * (enc.chaseMode === 'foxy_cove' ? 2.4 : 1.9);
+      const beamOriginX = sw.x;
+      const beamOriginZ = sw.z;
+      const beamLen = 15;
+      const beamColor = enc.chaseMode === 'foxy_cove' ? '#ef4444' : '#ec4899';
+      const bx = beamOriginX + Math.sin(this.chaseBeamAngle) * (beamLen * 0.5);
+      const bz = beamOriginZ + Math.cos(this.chaseBeamAngle) * (beamLen * 0.5);
+      this.world.setChaseBeam(true, bx, bz, this.chaseBeamAngle, beamLen, beamColor);
+
+      // Sweeping beam collision check (can jump/fly over or dash through!)
+      if (this.chaseHazardCooldown <= 0 && this.activePowerup !== 'flight') {
+        const fx = Math.sin(this.chaseBeamAngle);
+        const fz = Math.cos(this.chaseBeamAngle);
+        const rx = this.px - beamOriginX;
+        const rz = this.pz - beamOriginZ;
+        const along = rx * fx + rz * fz;
+        const perp = Math.abs(rx * fz - rz * fx);
+        if (along > 1.8 && along < beamLen && perp < 0.72) {
+          this.chaseHazardCooldown = 1.0;
+          this.damagePlayer(9, bx, bz, true);
+        }
+      }
+    }
+
+    // Check Quick Circuit Switch activation (stepping onto pad!)
+    if (this.roomSwitchState === 'locked' && this.activeSwitchPos) {
+      const dSw = Math.hypot(this.px - this.activeSwitchPos.x, this.pz - this.activeSwitchPos.z);
+      if (dSw <= 2.65) {
+        this.triggerActiveSwitch();
+      }
+      return;
+    }
+
+    // Direct entry trigger for rooms without a locked switch (Encounter #1 in Factory / Diner)
+    const dist = Math.hypot(this.px - enc.triggerX, this.pz - enc.triggerZ);
+    const triggerRadius = this.encounterIndex === 0 ? 9.5 : 8.2;
+    if (dist <= triggerRadius) {
+      this.startCurrentEncounter(enc);
     }
   }
 
@@ -1889,7 +1901,15 @@ export class SkylineSparkEngine {
     const isFlying = this.activePowerup === 'flight';
     const isExo = this.activePowerup === 'exoskeleton';
     const flightMult = isFlying ? 1.55 : isExo ? 1.15 : 1.0;
-    const moveSpeed = 7.9 * (1 + this.upgradeLevels.starlight_boots * 0.12) * flightMult;
+    const exploreBoost =
+      this.encounterStage === 'explore' || this.encounterStage === 'chase' ? 1.18 : 1.0;
+    const sprintBoost = this.sprintBoostTimer > 0 ? 1.48 : 1.0;
+    const moveSpeed =
+      8.2 *
+      (1 + this.upgradeLevels.starlight_boots * 0.12) *
+      flightMult *
+      exploreBoost *
+      sprintBoost;
     const dashCdMax = Math.max(0.32, 0.9 * Math.pow(0.82, this.upgradeLevels.starlight_boots));
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -2026,9 +2046,9 @@ export class SkylineSparkEngine {
     this.px += this.pvx * dt;
     this.pz += this.pvz * dt;
 
-    // Collide with street props (cars, dumpsters, crates) unless soaring in Super Flight!
+    // Collide with indoor props & locked Blast Doors unless flying over props
+    const playerR = 0.62;
     if (!isFlying) {
-      const playerR = 0.6;
       for (const ob of this.world.obstacles) {
         const dx = this.px - ob.x;
         const dz = this.pz - ob.z;
@@ -2041,25 +2061,23 @@ export class SkylineSparkEngine {
         }
       }
     }
-
-    // Check open 4-avenue street crossing archways to seamlessly continue onto the NEXT City Block!
-    this.blockCrossCooldown = Math.max(0, this.blockCrossCooldown - dt);
-    const gateLimit = WORLD_HALF_SIZE - 1.4;
-    if (this.blockCrossCooldown <= 0 && this.phase === 'playing') {
-      if (this.pz < -gateLimit && Math.abs(this.px) < 6.2) {
-        this.crossToNextCityBlock('north');
-      } else if (this.pz > gateLimit && Math.abs(this.px) < 6.2) {
-        this.crossToNextCityBlock('south');
-      } else if (this.px > gateLimit && Math.abs(this.pz) < 6.2) {
-        this.crossToNextCityBlock('east');
-      } else if (this.px < -gateLimit && Math.abs(this.pz) < 6.2) {
-        this.crossToNextCityBlock('west');
+    // Locked Blast Doors always block until the Quick Circuit Switch is flipped!
+    for (const ob of this.world.getDoorCollisionBlockers()) {
+      const dx = this.px - ob.x;
+      const dz = this.pz - ob.z;
+      const minR = playerR + ob.r;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < minR * minR && d2 > 0.0001) {
+        const d = Math.sqrt(d2);
+        this.px = ob.x + (dx / d) * minR;
+        this.pz = ob.z + (dz / d) * minR;
       }
     }
 
-    const limit = WORLD_HALF_SIZE - 0.9;
-    this.px = Math.max(-limit, Math.min(limit, this.px));
-    this.pz = Math.max(-limit, Math.min(limit, this.pz));
+    const limitX = this.campaignId === 'tunnel' ? 8.3 : WORLD_HALF_SIZE - 1.6;
+    const limitZ = WORLD_HALF_SIZE - 1.6;
+    this.px = Math.max(-limitX, Math.min(limitX, this.px));
+    this.pz = Math.max(-limitZ, Math.min(limitZ, this.pz));
 
     if (this.slashTimer > 0) {
       this.slashTimer -= dt;
@@ -2112,7 +2130,7 @@ export class SkylineSparkEngine {
 
   private fireExoShoulderBlaster(): void {
     let nearest: EnemyEntity | null = null;
-    let bestD = 16;
+    let bestD = 18;
     for (const e of this.enemies) {
       const d = Math.hypot(e.x - this.px, e.z - this.pz);
       if (d < bestD) {
@@ -2172,7 +2190,7 @@ export class SkylineSparkEngine {
           p.friendly = true;
           p.vx *= -1.4;
           p.vz *= -1.4;
-          p.damage = 28;
+          p.damage = 32;
           p.mat.color.setHex(0x38bdf8);
           p.mat.emissive.setHex(0x38bdf8);
           this.addCallout('DEFLECT!', '#38bdf8', p.x, 1.8, p.z, 1.05);
@@ -2189,6 +2207,13 @@ export class SkylineSparkEngine {
         new THREE.Color(isMuscles ? 0xff9e44 : isExo ? 0xffc857 : this.heroConfig.energyColor),
         0.28,
       );
+    }
+
+    // Allow striking a nearby Circuit Switch directly to blast open doors!
+    if (this.roomSwitchState === 'locked' && this.activeSwitchPos) {
+      if (Math.hypot(this.px - this.activeSwitchPos.x, this.pz - this.activeSwitchPos.z) <= reach + 1.8) {
+        this.triggerActiveSwitch();
+      }
     }
 
     let hitCount = 0;
@@ -2254,40 +2279,30 @@ export class SkylineSparkEngine {
       const dist = Math.hypot(e.x - cx, e.z - cz);
       if (dist <= radius + e.radius) {
         hitList.push(e);
-        this.damageEnemy(e, 38 * formMult * powerMult, isMuscles || isExo ? 16 : 12.5, true);
+        const voltageBonus = this.upgradeLevels.lightning_chain * 20;
+        if (voltageBonus > 0) {
+          this.spawnLightningArc(this.px, 1.4, this.pz, e.x, 1.4, e.z);
+        }
+        this.damageEnemy(
+          e,
+          (38 * formMult + voltageBonus) * powerMult,
+          isMuscles || isExo ? 16 : 12.5,
+          true,
+        );
       }
     }
 
     if (hitList.length > 0) {
       this.hitstopTimer = 0.062;
     }
-
-    const chainLvl = this.upgradeLevels.lightning_chain;
-    if (chainLvl > 0 && hitList.length > 0) {
-      const origin = hitList[0];
-      const candidates = this.enemies
-        .filter((e) => !hitList.includes(e) && e.hp > 0)
-        .sort((a, b) => Math.hypot(a.x - origin.x, a.z - origin.z) - Math.hypot(b.x - origin.x, b.z - origin.z));
-      const targets = candidates.slice(0, chainLvl + 1);
-      let prevX = origin.x;
-      let prevZ = origin.z;
-      targets.forEach((t) => {
-        if (Math.hypot(t.x - prevX, t.z - prevZ) <= 11) {
-          this.spawnLightningArc(prevX, 1.1, prevZ, t.x, 1.1, t.z);
-          this.damageEnemy(t, (14 + chainLvl * 10) * powerMult, 4.5, false);
-          prevX = t.x;
-          prevZ = t.z;
-        }
-      });
-    }
   }
 
   private executeNovaBurst(): void {
     const novaBonus = 1 + this.upgradeLevels.overdrive_core * 0.22;
     const radius = 7.4 * (1 + this.upgradeLevels.overdrive_core * 0.14);
-    const dmg = 72 * novaBonus * (1 + this.upgradeLevels.kinetic_gauntlets * 0.15);
+    const dmg = 76 * novaBonus * (1 + this.upgradeLevels.kinetic_gauntlets * 0.15);
 
-    const healAmt = Math.round(28 * novaBonus);
+    const healAmt = Math.round(30 * novaBonus);
     this.hp = Math.min(this.maxHp, this.hp + healAmt);
     this.addCallout(`+${healAmt} HP`, '#67f3d5', this.px, 2.2, this.pz, 1.05);
 
@@ -2315,9 +2330,9 @@ export class SkylineSparkEngine {
 
   private checkPerfectDodge(): void {
     for (const e of this.enemies) {
-      if (e.state === 'windup' && e.stateTimer < 0.28 && !e.perfectDodgeAwarded) {
+      if (e.state === 'windup' && e.stateTimer < 0.3 && !e.perfectDodgeAwarded) {
         const d = Math.hypot(e.x - this.px, e.z - this.pz);
-        if (d < e.telegraphRadius + 1.25) {
+        if (d < e.telegraphRadius + 1.4) {
           e.perfectDodgeAwarded = true;
           this.awardPerfectDodge();
           return;
@@ -2327,7 +2342,7 @@ export class SkylineSparkEngine {
     for (const p of this.projectiles) {
       if (p.active && !p.friendly && !p.perfectDodgeAwarded) {
         const d = Math.hypot(p.x - this.px, p.z - this.pz);
-        if (d < 1.65) {
+        if (d < 1.8) {
           p.perfectDodgeAwarded = true;
           this.awardPerfectDodge();
           return;
@@ -2342,14 +2357,19 @@ export class SkylineSparkEngine {
     this.comboTimer = this.comboMaxTime;
     const chargeMult = 1 + this.upgradeLevels.overdrive_core * 0.3;
     this.overdrive = Math.min(100, this.overdrive + 16 * chargeMult);
-    const horrorBonus = this.inHorrorZone ? 1.35 : 1.0;
     this.score += Math.round(
-      120 * getComboTier(this.combo, this.upgradeLevels.combo_magnet).multiplier * horrorBonus,
+      140 * getComboTier(this.combo, this.upgradeLevels.combo_magnet).multiplier,
     );
     synthAudio.playPerfectDodge();
     this.spawnShockwave(this.px, this.pz, 0.3, 2.8, new THREE.Color(0x4ee2c0), 0.32);
     this.spawnParticles(this.px, 1.1, this.pz, 16, new THREE.Color(0xffc857), 6.2);
     this.addCallout('PERFECT DODGE!', '#4ee2c0', this.px, 2.5, this.pz, 1.2);
+
+    // Opponent reacts to Ahmed's dodge!
+    if (this.enemies.length > 0 && this.reactionVoiceCooldown <= 0) {
+      this.reactionVoiceCooldown = 4.2;
+      this.triggerCharacterVoice(this.enemies[0], 'playerDodge', false);
+    }
   }
 
   private damageEnemy(e: EnemyEntity, rawDmg: number, knockback: number, isHeavy: boolean): void {
@@ -2364,16 +2384,14 @@ export class SkylineSparkEngine {
     const dx = e.x - this.px;
     const dz = e.z - this.pz;
     const len = Math.max(Math.hypot(dx, dz), 0.01);
-    const kbResist = e.isBoss ? 0.28 : e.kind === 'brute' || e.kind === 'bonnie' ? 0.55 : 0.9;
+    const kbResist = e.isFinalBoss ? 0.16 : 0.34;
     e.vx += (dx / len) * knockback * kbResist;
     e.vz += (dz / len) * knockback * kbResist;
 
-    if ((!e.isBoss && (isHeavy || e.state !== 'attack')) || e.state === 'approach') {
-      if (e.kind !== 'brute' || isHeavy) {
-        e.state = 'stagger';
-        e.stateTimer = isHeavy ? 0.34 : 0.18;
-        e.telegraphMesh.visible = false;
-      }
+    if ((!e.isFinalBoss && isHeavy && e.state !== 'attack') || (e.state === 'approach' && isHeavy)) {
+      e.state = 'stagger';
+      e.stateTimer = e.isFinalBoss ? 0.16 : 0.28;
+      e.telegraphMesh.visible = false;
     }
 
     this.combo += 1;
@@ -2381,8 +2399,7 @@ export class SkylineSparkEngine {
     this.comboTimer = this.comboMaxTime;
 
     const tier = getComboTier(this.combo, this.upgradeLevels.combo_magnet);
-    const horrorBonus = this.inHorrorZone ? 1.35 : 1.0;
-    this.score += Math.round(dmg * 4 * tier.multiplier * horrorBonus);
+    this.score += Math.round(dmg * 5 * tier.multiplier);
 
     const chargeMult = 1 + this.upgradeLevels.overdrive_core * 0.3;
     this.overdrive = Math.min(100, this.overdrive + (isHeavy ? 10 : 5.5) * chargeMult);
@@ -2392,18 +2409,38 @@ export class SkylineSparkEngine {
     }
 
     const sparkCol = isCrit ? new THREE.Color(0xffc857) : new THREE.Color(this.heroConfig.energyColor);
-    this.spawnParticles(e.x, 1.2, e.z, isCrit ? 14 : 8, sparkCol, isHeavy ? 6.5 : 4.5);
+    this.spawnParticles(e.x, 1.3, e.z, isCrit ? 14 : 8, sparkCol, isHeavy ? 6.5 : 4.5);
     this.addCallout(
       isCrit ? `CRIT ${dmg}!` : `${dmg}`,
       isCrit ? '#ffc857' : '#ffffff',
       e.x + (Math.random() - 0.5) * 0.5,
-      e.isBoss ? 3.5 : 2.3,
+      e.isFinalBoss ? 4.2 : 3.1,
       e.z,
       isCrit ? 1.25 : 0.95,
     );
 
     if (e.hp <= 0) {
       this.defeatEnemy(e);
+      return;
+    }
+
+    // Half-HP Phase 2 Enrage for Final Bosses / Half-HP speech for all opponents!
+    if (e.hp <= e.maxHp * 0.5 && !e.halfHpSpoken) {
+      e.halfHpSpoken = true;
+      if (e.isFinalBoss) {
+        e.enraged = true;
+        e.speed *= 1.24;
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+        this.spawnShockwave(e.x, e.z, 0.6, 8.2, new THREE.Color(e.bossColor), 0.55);
+        this.spawnParticles(e.x, 1.8, e.z, 34, new THREE.Color(e.bossColor), 9.0);
+        synthAudio.playMonsterGrowl(true);
+        this.bannerText = `${e.name.toUpperCase()} ENRAGED — PHASE 2!`;
+        this.bannerTimer = 3.4;
+      }
+      this.triggerCharacterVoice(e, 'halfHp', true);
+    } else if (isHeavy && this.reactionVoiceCooldown <= 0) {
+      this.reactionVoiceCooldown = 4.6;
+      this.triggerCharacterVoice(e, 'heavyHit', false);
     }
   }
 
@@ -2412,41 +2449,46 @@ export class SkylineSparkEngine {
     if (idx === -1) return;
     this.enemies.splice(idx, 1);
 
+    // Character is no longer present — stop their voice & clear their speech bubble immediately!
+    characterVoices.stop();
+    synthAudio.stopSpeech();
+    this.speechBubbles = this.speechBubbles.filter((b) => b.enemyId !== e.id);
+
     synthAudio.playEnemyKo();
-    this.spawnShockwave(e.x, e.z, 0.3, e.isBoss ? 5.8 : 2.6, new THREE.Color(e.bossColor), 0.4);
-    this.spawnParticles(e.x, 1.2, e.z, e.isBoss ? 36 : 18, new THREE.Color(e.bossColor), 7.8);
+    synthAudio.playWaveClear();
+    this.clearProjectiles();
+    this.spawnShockwave(e.x, e.z, 0.4, e.isFinalBoss ? 8.5 : 5.5, new THREE.Color(e.bossColor), 0.55);
+    this.spawnParticles(e.x, 1.4, e.z, e.isFinalBoss ? 48 : 30, new THREE.Color(e.bossColor), 8.5);
     this.addCallout(
-      e.isBoss ? `${e.name.toUpperCase()} KO!` : `${e.name.toUpperCase()} DOWN!`,
+      `${e.name.toUpperCase()} DEFEATED!`,
       e.bossColor,
       e.x,
-      e.isBoss ? 3.3 : 2.4,
+      e.isFinalBoss ? 4.0 : 3.2,
       e.z,
-      e.isBoss ? 1.45 : 1.08,
+      e.isFinalBoss ? 1.55 : 1.35,
     );
 
-    if (e.isBoss || Math.random() < 0.25) {
-      this.spawnRandomCityPowerup(e.isBoss && Math.random() < 0.65, e.x, e.z);
-    }
-
+    // Generous Spark Coin shower for Workshop upgrades between rooms!
     const tier = getComboTier(this.combo, this.upgradeLevels.combo_magnet);
-    const horrorBonus = this.inHorrorZone ? 1.35 : 1.0;
-    const isFeaturedMinion =
-      e.kind === 'bonnie' ||
-      e.kind === 'chica' ||
-      e.kind === 'foxy' ||
-      e.kind === 'boxy' ||
-      e.kind === 'yarnaby';
-    const baseReward = e.isBoss ? 80 : e.kind === 'brute' ? 30 : isFeaturedMinion ? 24 : 14;
-    const totalCoins = Math.round(baseReward * (1 + (tier.multiplier - 1) * 0.35) * horrorBonus);
-    const coinCount = e.isBoss ? 10 : isFeaturedMinion || e.kind === 'brute' ? 5 : 3;
-    const valPerCoin = Math.max(2, Math.round(totalCoins / coinCount));
+    const baseReward = e.isFinalBoss ? 180 : 70 + this.encounterIndex * 18;
+    const totalCoins = Math.round(baseReward * (1 + (tier.multiplier - 1) * 0.28));
+    const coinCount = e.isFinalBoss ? 14 : 9;
+    const valPerCoin = Math.max(5, Math.round(totalCoins / coinCount));
     for (let i = 0; i < coinCount; i++) {
       this.spawnCoin(e.x, e.z, valPerCoin);
     }
 
-    this.score += Math.round(baseReward * 22 * tier.multiplier * horrorBonus);
+    this.score += Math.round(baseReward * 32 * tier.multiplier);
     this.saveHighScore();
 
+    // Heal Ahmed between 1-on-1 duels!
+    const heal = e.isFinalBoss ? this.maxHp : 35;
+    this.hp = Math.min(this.maxHp, this.hp + heal);
+    if (!e.isFinalBoss) {
+      this.addCallout(`+${heal} HP`, '#4ee2c0', this.px, 2.5, this.pz, 1.05);
+    }
+
+    // Dispose enemy 3D rig
     this.scene.remove(e.rig.root);
     this.scene.remove(e.telegraphMesh);
     e.telegraphMesh.geometry.dispose();
@@ -2456,6 +2498,73 @@ export class SkylineSparkEngine {
     (e.hpBarFill.geometry as THREE.BufferGeometry).dispose();
     (e.hpBarFill.material as THREE.Material).dispose();
     e.rig.dispose();
+
+    // Advance Continuous 3-Act Story Campaign (Factory -> Underground Power Tunnel -> Diner -> Victory)!
+    const camp = this.getCampaignDef();
+    this.encounterIndex += 1;
+
+    if (this.encounterIndex >= camp.encounters.length) {
+      this.saveCompletedCampaign(this.campaignId);
+      this.saveHighScore();
+      this.encounterStage = 'explore';
+      this.world.setObjectiveBeacon(0, 0, false);
+      this.world.configureSwitchAndDoor(null);
+
+      const chapterIdx = CAMPAIGN_CHAPTER_ORDER.indexOf(this.campaignId);
+      const nextChapterId =
+        chapterIdx >= 0 && chapterIdx + 1 < CAMPAIGN_CHAPTER_ORDER.length
+          ? CAMPAIGN_CHAPTER_ORDER[chapterIdx + 1]
+          : null;
+
+      this.nextChapterPending = nextChapterId;
+      this.chapterTransitionDelay = nextChapterId ? 1.5 : 1.75;
+
+      if (nextChapterId === 'tunnel') {
+        this.spawnLightningArc(0, 2.2, -26, 0, 1.0, -31.5);
+        this.spawnShockwave(0, -31.5, 0.6, 9.0, new THREE.Color(0xf97316), 0.7);
+        this.showStoryBeat(
+          'Ahmed',
+          'The Prototype is down—and Lab 1006’s floor hatch just blew open! Into the Secret Underground Power Tunnel!',
+          '#f59e0b',
+          KID_PORTRAIT_URL,
+          3.8,
+        );
+        this.bannerText = 'SUB-LEVEL HATCH OPEN! JUMPING INTO THE POWER TUNNEL!';
+      } else {
+        this.spawnShockwave(22, -21, 0.8, 12.0, new THREE.Color(0x4ee2c0), 0.75);
+        this.showStoryBeat(
+          'Ahmed',
+          'Springtrap’s stolen cable is severed! Playtime Co. and Freddy Fazbear’s Diner are finally safe!',
+          '#4ee2c0',
+          KID_PORTRAIT_URL,
+          4.0,
+        );
+        this.bannerText = 'POWER GRID SEVERED! FULL STORY CAMPAIGN COMPLETE!';
+      }
+      this.bannerTimer = 3.2;
+    } else {
+      // Zero-Idle-Time transition straight into the next Circuit Switch / Chase / Blast Door!
+      const nextEnc = camp.encounters[this.encounterIndex];
+      synthAudio.setHorrorIntensity(0.24);
+      this.sprintBoostTimer = Math.max(this.sprintBoostTimer, 2.0);
+      this.setupNextRoomApproach(nextEnc);
+
+      // Spawn a fresh powerup along the way toward the next room
+      const targetX = nextEnc.switchX ?? nextEnc.triggerX;
+      const targetZ = nextEnc.switchZ ?? nextEnc.triggerZ;
+      const midX = (this.px + targetX) * 0.5;
+      const midZ = (this.pz + targetZ) * 0.5;
+      this.spawnCampaignPowerup(!!nextEnc.isFinalBoss, midX, midZ);
+
+      this.bannerText = nextEnc.isFinalBoss
+        ? `ACT ${camp.chapterNumber} BOSS AHEAD: ${nextEnc.name.toUpperCase()}!`
+        : nextEnc.chaseMode
+          ? `CHASE ALERT! SPRINT TO ${nextEnc.roomName.toUpperCase()} SWITCH!`
+          : `${e.name.toUpperCase()} DEFEATED! FLIP THE NEXT SWITCH!`;
+      this.bannerTimer = 3.4;
+    }
+
+    this.emitHud();
   }
 
   private damagePlayer(amount: number, fromX: number, fromZ: number, isGroundAttack = false): void {
@@ -2500,13 +2609,22 @@ export class SkylineSparkEngine {
       this.analogX = 0;
       this.analogY = 0;
       this.saveHighScore();
+      characterVoices.stop();
+      synthAudio.stopSpeech();
       synthAudio.setMusicActive(false);
       synthAudio.playGameOver();
       this.emitHud();
+      return;
+    }
+
+    // Active opponent reacts when landing a hit on Ahmed!
+    if (this.enemies.length > 0 && this.reactionVoiceCooldown <= 0) {
+      this.reactionVoiceCooldown = 4.4;
+      this.triggerCharacterVoice(this.enemies[0], 'hitPlayer', false);
     }
   }
 
-  // --- Monster, FNaF Animatronic & Boss AI ---
+  // --- Campaign 1-on-1 Opponent & Final Boss AI ---
 
   private updateEnemies(dt: number): void {
     for (const e of this.enemies) {
@@ -2519,7 +2637,7 @@ export class SkylineSparkEngine {
       const dist = Math.max(Math.hypot(dx, dz), 0.001);
       const angleToPlayer = Math.atan2(dx, dz);
 
-      const isRanged = e.kind === 'wraith' || e.kind === 'chica';
+      const isRanged = e.kind === 'chica';
       const isRusher = e.kind === 'foxy' || e.kind === 'yarnaby';
 
       if (e.state === 'stagger') {
@@ -2531,34 +2649,29 @@ export class SkylineSparkEngine {
         e.facing = dampAngle(e.facing, angleToPlayer, 8, dt);
 
         if (isRanged) {
-          const ideal = 6.6;
+          const ideal = 6.8;
           const radial = dist > ideal + 1.0 ? 1 : dist < ideal - 1.2 ? -0.75 : 0;
-          const strafeDir = e.id % 2 === 0 ? 1 : -1;
-          const tx = (dx / dist) * radial + (-dz / dist) * 0.6 * strafeDir;
-          const tz = (dz / dist) * radial + (dx / dist) * 0.6 * strafeDir;
+          const strafeDir = Math.sin(this.elapsed * 0.9) >= 0 ? 1 : -1;
+          const tx = (dx / dist) * radial + (-dz / dist) * 0.65 * strafeDir;
+          const tz = (dz / dist) * radial + (dx / dist) * 0.65 * strafeDir;
           e.vx = THREE.MathUtils.damp(e.vx, tx * e.speed, 6, dt);
           e.vz = THREE.MathUtils.damp(e.vz, tz * e.speed, 6, dt);
-          if (e.attackCooldown <= 0 && dist < 11.5) {
+          if (e.attackCooldown <= 0 && dist < 12.0) {
             this.beginEnemyWindup(e, angleToPlayer, 0.56);
           }
         } else if (isRusher) {
-          // Foxy & Yarnaby rush swiftly from mid-range!
-          if (dist > 4.2) {
+          if (dist > 4.6) {
             e.vx = THREE.MathUtils.damp(e.vx, (dx / dist) * e.speed, 8, dt);
             e.vz = THREE.MathUtils.damp(e.vz, (dz / dist) * e.speed, 8, dt);
           } else {
             e.vx = THREE.MathUtils.damp(e.vx, 0, 10, dt);
             e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
           }
-          if (e.attackCooldown <= 0 && dist <= 7.0) {
+          if (e.attackCooldown <= 0 && dist <= 7.8) {
             this.beginEnemyWindup(e, angleToPlayer, 0.48);
           }
         } else {
-          const triggerDist = e.isBoss
-            ? 4.8
-            : e.kind === 'brute' || e.kind === 'bonnie' || e.kind === 'boxy'
-              ? 3.3
-              : 2.5;
+          const triggerDist = e.isFinalBoss ? 5.6 : 4.5;
           if (dist > triggerDist * 0.85) {
             e.vx = THREE.MathUtils.damp(e.vx, (dx / dist) * e.speed, 7, dt);
             e.vz = THREE.MathUtils.damp(e.vz, (dz / dist) * e.speed, 7, dt);
@@ -2566,12 +2679,8 @@ export class SkylineSparkEngine {
             e.vx = THREE.MathUtils.damp(e.vx, 0, 10, dt);
             e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
           }
-          if (e.attackCooldown <= 0 && dist <= triggerDist + (e.isBoss ? 2.4 : 0.45)) {
-            const windup = e.isBoss
-              ? 0.78
-              : e.kind === 'brute' || e.kind === 'bonnie' || e.kind === 'boxy'
-                ? 0.65
-                : 0.46;
+          if (e.attackCooldown <= 0 && dist <= triggerDist + (e.isFinalBoss ? 3.2 : 1.8)) {
+            const windup = e.isFinalBoss ? (e.enraged ? 0.58 : 0.72) : 0.68;
             this.beginEnemyWindup(e, angleToPlayer, windup);
           }
         }
@@ -2580,14 +2689,14 @@ export class SkylineSparkEngine {
         e.vx = THREE.MathUtils.damp(e.vx, 0, 12, dt);
         e.vz = THREE.MathUtils.damp(e.vz, 0, 12, dt);
         e.telegraphMesh.visible = true;
-        e.telegraphMesh.position.set(e.x, 0.04, e.z);
+        e.telegraphMesh.position.set(e.x, 0.05, e.z);
         e.telegraphMesh.rotation.y = e.attackAngle;
         const pulse = 0.26 + (1 - Math.max(0, e.stateTimer) / 0.8) * 0.42;
         e.telegraphFillMat.opacity = Math.min(0.68, pulse);
 
         if (e.stateTimer <= 0) {
           e.state = 'attack';
-          e.stateTimer = isRusher ? 0.36 : 0.28;
+          e.stateTimer = isRusher ? 0.36 : 0.3;
           e.telegraphMesh.visible = false;
           this.fireEnemyAttack(e);
         }
@@ -2595,12 +2704,12 @@ export class SkylineSparkEngine {
         e.stateTimer -= dt;
         e.vx = THREE.MathUtils.damp(e.vx, 0, isRusher ? 3.5 : 8, dt);
         e.vz = THREE.MathUtils.damp(e.vz, 0, isRusher ? 3.5 : 8, dt);
-        if (isRusher && Math.hypot(this.px - e.x, this.pz - e.z) <= e.radius + 1.0) {
-          this.damagePlayer(12, e.x, e.z, false);
+        if (isRusher && Math.hypot(this.px - e.x, this.pz - e.z) <= e.radius + 1.05) {
+          this.damagePlayer(Math.round(13 * e.damageScale), e.x, e.z, false);
         }
         if (e.stateTimer <= 0) {
           e.state = 'recover';
-          e.stateTimer = e.isBoss ? 0.6 : 0.46;
+          e.stateTimer = e.isFinalBoss ? (e.enraged ? 0.42 : 0.55) : 0.52;
         }
       } else if (e.state === 'recover') {
         e.stateTimer -= dt;
@@ -2608,40 +2717,33 @@ export class SkylineSparkEngine {
         e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
         if (e.stateTimer <= 0) {
           e.state = 'approach';
-          e.attackCooldown = e.isBoss ? 1.15 : isRanged ? 1.65 : 1.05 + Math.random() * 0.5;
-        }
-      }
-
-      // Soft separation
-      for (const other of this.enemies) {
-        if (other === e) continue;
-        const sdx = e.x - other.x;
-        const sdz = e.z - other.z;
-        const minSep = e.radius + other.radius + 0.35;
-        const d2 = sdx * sdx + sdz * sdz;
-        if (d2 < minSep * minSep && d2 > 0.0001) {
-          const d = Math.sqrt(d2);
-          const push = (minSep - d) * 4.5 * dt;
-          e.x += (sdx / d) * push;
-          e.z += (sdz / d) * push;
+          const baseCd = e.isFinalBoss ? 0.95 : isRanged ? 1.45 : 1.1;
+          e.attackCooldown = e.enraged ? baseCd * 0.7 : baseCd;
         }
       }
 
       e.x += e.vx * dt;
       e.z += e.vz * dt;
 
-      const bound = WORLD_HALF_SIZE - e.radius - 0.5;
+      // Collide enemy softly with walls
+      const bound = WORLD_HALF_SIZE - e.radius - 1.2;
       e.x = Math.max(-bound, Math.min(bound, e.x));
       e.z = Math.max(-bound, Math.min(bound, e.z));
 
-      // Update enemy visual rig
+      // Update 3D enemy rig
       e.rig.root.position.set(e.x, 0, e.z);
       e.rig.root.rotation.y = e.facing;
 
       const baseScale =
-        e.kind === 'freddy' ? 1.28 : e.kind === 'bonnie' || e.kind === 'foxy' ? 1.12 : e.kind === 'chica' ? 1.08 : 1.0;
-      const s = baseScale * (1 + e.squash * 0.32);
-      const sy = baseScale * (1 - e.squash * 0.25);
+        e.kind === 'freddy'
+          ? 1.26
+          : e.kind === 'bonnie' || e.kind === 'foxy'
+            ? 1.14
+            : e.kind === 'chica'
+              ? 1.1
+              : 1.0;
+      const s = baseScale * (1 + e.squash * 0.3);
+      const sy = baseScale * (1 - e.squash * 0.24);
       e.rig.body.scale.set(s, sy, s);
 
       const moveSpd = Math.hypot(e.vx, e.vz);
@@ -2649,26 +2751,38 @@ export class SkylineSparkEngine {
       e.rig.leftLeg.rotation.x = stride * 0.65;
       e.rig.rightLeg.rotation.x = -stride * 0.65;
 
-      // Hinged Jaw Clacking (FNaF Animatronics + Boxy Boo!)
+      // Hinged Jaw Clacking (FNaF Animatronics, Springtrap, Boxy Boo!)
       if (e.rig.jaw) {
         const jawOpen =
           e.state === 'windup' || e.state === 'attack'
-            ? 0.42 + Math.sin(this.elapsed * 26) * 0.14
+            ? 0.44 + Math.sin(this.elapsed * 26) * 0.14
             : 0.08 + Math.max(0, Math.sin(this.elapsed * 4.5 + e.id)) * 0.16;
         e.rig.jaw.rotation.x = jawOpen;
       }
 
-      if (e.kind === 'wraith') {
-        e.rig.body.position.y = 0.25 + Math.sin(this.elapsed * 3.5 + e.id) * 0.16;
-      } else if (e.kind === 'boxy' && e.state === 'windup') {
+      if (e.kind === 'boxy' && e.state === 'windup') {
         e.rig.body.position.y = 0.55;
-      } else if (e.state === 'windup' && (e.kind === 'brute' || e.isBoss || e.kind === 'bonnie')) {
-        e.rig.body.position.y = 0.36;
+      } else if (e.state === 'windup') {
+        e.rig.body.position.y = e.isFinalBoss ? 0.44 : 0.32;
       } else {
-        e.rig.body.position.y = Math.abs(stride) * (e.isBoss || e.kind === 'boxy' ? 0.16 : 0.08);
+        e.rig.body.position.y = Math.abs(stride) * 0.15;
       }
 
-      if (e.kind === 'huggy' || e.kind === 'kissy' || e.kind === 'mommy' || e.kind === 'catnap') {
+      // Character-specific limb animations
+      if (e.kind === 'prototype') {
+        // Towering mechanical claw sweeps!
+        if (e.state === 'windup') {
+          e.rig.leftArm.rotation.set(-2.2, 0, 0.55);
+          e.rig.rightArm.rotation.set(-2.2, 0, -0.55);
+        } else if (e.state === 'attack') {
+          e.rig.leftArm.rotation.set(-0.35, 0, -0.45);
+          e.rig.rightArm.rotation.set(-0.35, 0, 0.45);
+        } else {
+          const mech = Math.sin(this.elapsed * 5.2) * 0.35;
+          e.rig.leftArm.rotation.set(-0.7 + mech, 0, 0.35);
+          e.rig.rightArm.rotation.set(-0.7 - mech, 0, -0.35);
+        }
+      } else if (e.kind === 'huggy' || e.kind === 'kissy' || e.kind === 'mommy' || e.kind === 'catnap') {
         if (e.state === 'windup') {
           e.rig.leftArm.rotation.set(-2.3, 0, 0.5);
           e.rig.rightArm.rotation.set(-2.3, 0, -0.5);
@@ -2680,11 +2794,17 @@ export class SkylineSparkEngine {
           e.rig.leftArm.rotation.set(-0.9 + wave * 0.5, 0, 0.4 + Math.cos(this.elapsed * 6) * 0.25);
           e.rig.rightArm.rotation.set(-0.9 - wave * 0.5, 0, -0.4 - Math.cos(this.elapsed * 6) * 0.25);
         }
-      } else if (e.kind === 'freddy' || e.kind === 'bonnie' || e.kind === 'foxy' || e.kind === 'chica') {
-        const jerk = Math.round(Math.sin(this.elapsed * 6 + e.id) * 2) * 0.14;
+      } else if (
+        e.kind === 'freddy' ||
+        e.kind === 'springtrap' ||
+        e.kind === 'bonnie' ||
+        e.kind === 'foxy' ||
+        e.kind === 'chica'
+      ) {
+        const jerk = Math.round(Math.sin(this.elapsed * (e.enraged ? 9 : 6) + e.id) * 2) * 0.14;
         if (e.state === 'windup') {
-          e.rig.leftArm.rotation.set(-1.75, 0, 0.2);
-          e.rig.rightArm.rotation.set(-2.0, 0, -0.2);
+          e.rig.leftArm.rotation.set(-1.85, 0, 0.25);
+          e.rig.rightArm.rotation.set(-2.1, 0, -0.25);
         } else if (e.state === 'attack') {
           e.rig.leftArm.rotation.set(-0.4, 0, 0.1);
           e.rig.rightArm.rotation.set(-0.9, 0, -0.1);
@@ -2692,10 +2812,6 @@ export class SkylineSparkEngine {
           e.rig.leftArm.rotation.set(-0.55 + jerk, 0, 0.12);
           e.rig.rightArm.rotation.set(-0.65 - jerk, 0, -0.12);
         }
-      } else if (e.kind === 'zombie') {
-        const zSwing = Math.sin(this.elapsed * 6 + e.id) * 0.22;
-        e.rig.leftArm.rotation.x = zSwing;
-        e.rig.rightArm.rotation.x = -zSwing;
       } else {
         const swing = e.state === 'windup' ? -1.6 : Math.sin(this.elapsed * 8 + e.id) * 0.35;
         e.rig.leftArm.rotation.x = swing;
@@ -2705,25 +2821,12 @@ export class SkylineSparkEngine {
       if (e.hitFlash > 0.02) {
         e.rig.primaryMat.emissive.setHex(0xffffff);
         e.rig.primaryMat.emissiveIntensity = e.hitFlash * 0.9;
+      } else if (e.enraged) {
+        e.rig.primaryMat.emissive.set(e.bossColor);
+        e.rig.primaryMat.emissiveIntensity = 0.22 + Math.sin(this.elapsed * 8) * 0.1;
       } else {
         e.rig.primaryMat.emissive.copy(e.rig.baseEmissive);
-        e.rig.primaryMat.emissiveIntensity = e.kind === 'wraith' ? 0.35 : 0;
-      }
-
-      if (e.hpBarBg.visible) {
-        e.hpBarBg.lookAt(this.camera.position);
-        const ratio = Math.max(0.001, e.hp / e.maxHp);
-        e.hpBarFill.scale.x = ratio;
-        const barW =
-          e.kind === 'brute' ||
-          e.kind === 'bonnie' ||
-          e.kind === 'chica' ||
-          e.kind === 'foxy' ||
-          e.kind === 'boxy' ||
-          e.kind === 'yarnaby'
-            ? 1.29
-            : 0.99;
-        e.hpBarFill.position.x = -(1 - ratio) * 0.5 * barW;
+        e.rig.primaryMat.emissiveIntensity = 0;
       }
     }
   }
@@ -2734,78 +2837,128 @@ export class SkylineSparkEngine {
     e.attackAngle = angle;
     e.facing = angle;
     e.perfectDodgeAwarded = false;
-    if (e.isBoss || e.kind === 'brute' || e.kind === 'foxy' || e.kind === 'bonnie') {
-      synthAudio.playEnemyTelegraph();
-    }
+    synthAudio.playEnemyTelegraph();
   }
 
   private fireEnemyAttack(e: EnemyEntity): void {
-    if ((e.isBoss && Math.random() < 0.45) || (!e.isBoss && Math.random() < 0.14)) {
-      this.triggerMonsterSpeech(e, e.isBoss);
-    }
-    if (e.kind === 'zombie' || e.kind === 'crawler') {
-      const lungeSpd = e.kind === 'crawler' ? 12.5 : 8.5;
+    const dmgScale = e.damageScale * (e.enraged ? 1.15 : 1.0);
+
+    if (e.kind === 'springtrap') {
+      // FINAL BOSS SPRINGTRAP — 3-Pattern Springlock & Phantom Fire Arsenal!
+      e.attackSubMode = (e.attackSubMode + 1) % 3;
+      const lungeSpd = e.attackSubMode === 2 ? 15.5 : 12.2;
       e.vx = Math.sin(e.attackAngle) * lungeSpd;
       e.vz = Math.cos(e.attackAngle) * lungeSpd;
-      if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.5) {
-        this.damagePlayer(e.kind === 'crawler' ? 11 : 9, e.x, e.z, false);
+
+      this.spawnShockwave(e.x, e.z, 0.6, e.telegraphRadius, new THREE.Color(0x84cc16), 0.48);
+      if (e.enraged || e.attackSubMode === 2) {
+        this.spawnShockwave(e.x, e.z, 0.3, e.telegraphRadius * 0.72, new THREE.Color(0xd9f99d), 0.36);
       }
-    } else if (e.kind === 'wraith') {
-      this.spawnProjectile(
-        e.x,
-        e.z,
-        Math.sin(e.attackAngle) * 8.8,
-        Math.cos(e.attackAngle) * 8.8,
-        11,
-        false,
-        1.2,
-        0xc084fc,
-      );
+      this.spawnParticles(e.x, 1.3, e.z, 28, new THREE.Color(0x84cc16), 8.2);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.46);
+      if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.4) {
+        this.damagePlayer(Math.round(16 * dmgScale), e.x, e.z, true);
+      }
+      if (e.attackSubMode === 1 || (e.enraged && e.attackSubMode === 2)) {
+        const fan = e.enraged ? [-0.7, -0.35, 0, 0.35, 0.7] : [-0.52, -0.26, 0, 0.26, 0.52];
+        for (const offset of fan) {
+          const a = e.attackAngle + offset;
+          this.spawnProjectile(
+            e.x,
+            e.z,
+            Math.sin(a) * 9.2,
+            Math.cos(a) * 9.2,
+            Math.round(11 * dmgScale),
+            false,
+            1.35,
+            0x84cc16,
+          );
+        }
+      }
+    } else if (e.kind === 'prototype') {
+      // FINAL BOSS THE PROTOTYPE (1006) — 3-Pattern Steel Claw, Needle Barrage & High-Voltage Core!
+      e.attackSubMode = (e.attackSubMode + 1) % 3;
+      const lungeSpd = e.attackSubMode === 2 ? 15.8 : 12.6;
+      e.vx = Math.sin(e.attackAngle) * lungeSpd;
+      e.vz = Math.cos(e.attackAngle) * lungeSpd;
+
+      this.spawnShockwave(e.x, e.z, 0.6, e.telegraphRadius, new THREE.Color(0xef4444), 0.48);
+      this.spawnShockwave(e.x, e.z, 0.4, e.telegraphRadius * 0.68, new THREE.Color(0x94a3b8), 0.38);
+      this.spawnParticles(e.x, 1.6, e.z, 32, new THREE.Color(0xef4444), 8.8);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.5);
+
+      if (e.attackSubMode === 0) {
+        this.spawnLightningArc(e.x, 2.2, e.z, this.px, 1.2, this.pz);
+      }
+      if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.45) {
+        this.damagePlayer(Math.round(17 * dmgScale), e.x, e.z, true);
+      }
+      if (e.attackSubMode === 1 || (e.enraged && e.attackSubMode === 2)) {
+        const fan = e.enraged ? [-0.75, -0.45, -0.15, 0.15, 0.45, 0.75] : [-0.6, -0.3, 0, 0.3, 0.6];
+        for (const offset of fan) {
+          const a = e.attackAngle + offset;
+          this.spawnProjectile(
+            e.x,
+            e.z,
+            Math.sin(a) * 9.5,
+            Math.cos(a) * 9.5,
+            Math.round(11 * dmgScale),
+            false,
+            1.5,
+            0xef4444,
+          );
+        }
+      }
     } else if (e.kind === 'chica') {
-      // Chica launches Mr. Cupcake Pink Fireball Orbs!
-      for (const offset of [-0.18, 0.18]) {
+      for (const offset of [-0.22, 0, 0.22]) {
         const a = e.attackAngle + offset;
-        this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.6, Math.cos(a) * 8.6, 10, false, 1.2, 0xf472b6);
+        this.spawnProjectile(
+          e.x,
+          e.z,
+          Math.sin(a) * 8.6,
+          Math.cos(a) * 8.6,
+          Math.round(10 * dmgScale),
+          false,
+          1.2,
+          0xf472b6,
+        );
       }
     } else if (e.kind === 'foxy' || e.kind === 'yarnaby') {
-      // Foxy Pirate Rush & Yarnaby Rainbow Pounce Dash!
-      e.vx = Math.sin(e.attackAngle) * (e.kind === 'foxy' ? 18.5 : 17.0);
-      e.vz = Math.cos(e.attackAngle) * (e.kind === 'foxy' ? 18.5 : 17.0);
+      e.vx = Math.sin(e.attackAngle) * (e.kind === 'foxy' ? 18.5 : 17.2);
+      e.vz = Math.cos(e.attackAngle) * (e.kind === 'foxy' ? 18.5 : 17.2);
       synthAudio.playMonsterGrowl(false);
       this.spawnParticles(
         e.x,
         1.0,
         e.z,
-        12,
+        14,
         new THREE.Color(e.kind === 'foxy' ? 0xef4444 : 0xfacc15),
         6.0,
       );
     } else if (e.kind === 'boxy') {
-      // Boxy Boo Spring-Loaded Jack-in-the-Box Leap Slam!
-      e.vx = Math.sin(e.attackAngle) * 10.5;
-      e.vz = Math.cos(e.attackAngle) * 10.5;
-      this.spawnShockwave(e.x, e.z, 0.45, e.telegraphRadius, new THREE.Color(0xef4444), 0.36);
+      e.vx = Math.sin(e.attackAngle) * 10.8;
+      e.vz = Math.cos(e.attackAngle) * 10.8;
+      this.spawnShockwave(e.x, e.z, 0.45, e.telegraphRadius, new THREE.Color(0xef4444), 0.38);
       this.spawnParticles(e.x, 0.9, e.z, 16, new THREE.Color(0xfacc15), 6.2);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.26);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(14, e.x, e.z, true);
+        this.damagePlayer(Math.round(13 * dmgScale), e.x, e.z, true);
       }
     } else if (e.kind === 'bonnie') {
-      this.spawnShockwave(e.x, e.z, 0.5, e.telegraphRadius, new THREE.Color(0x818cf8), 0.36);
-      this.spawnParticles(e.x, 0.8, e.z, 16, new THREE.Color(0x818cf8), 6.2);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
+      e.attackSubMode = (e.attackSubMode + 1) % 2;
+      this.spawnShockwave(e.x, e.z, 0.5, e.telegraphRadius, new THREE.Color(0x818cf8), 0.38);
+      this.spawnParticles(e.x, 0.8, e.z, 18, new THREE.Color(0x818cf8), 6.4);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(14, e.x, e.z, true);
+        this.damagePlayer(Math.round(14 * dmgScale), e.x, e.z, true);
       }
-    } else if (e.kind === 'brute') {
-      this.spawnShockwave(e.x, e.z, 0.5, e.telegraphRadius, new THREE.Color(0xa3e635), 0.35);
-      this.spawnParticles(e.x, 0.3, e.z, 16, new THREE.Color(0xa3e635), 5.8);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
-      if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(15, e.x, e.z, true);
+      if (e.attackSubMode === 1) {
+        for (const offset of [-0.32, 0, 0.32]) {
+          const a = e.attackAngle + offset;
+          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.4, Math.cos(a) * 8.4, 10, false, 1.2, 0x818cf8);
+        }
       }
     } else if (e.kind === 'mommy') {
-      // Mommy Long Legs Boss: Elastic Whip Slam + Pink Orb Fan!
       e.attackSubMode = (e.attackSubMode + 1) % 2;
       e.vx = Math.sin(e.attackAngle) * 12.2;
       e.vz = Math.cos(e.attackAngle) * 12.2;
@@ -2813,7 +2966,7 @@ export class SkylineSparkEngine {
       this.spawnParticles(e.x, 1.0, e.z, 22, new THREE.Color(0xf472b6), 7.2);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(15, e.x, e.z, true);
+        this.damagePlayer(Math.round(14 * dmgScale), e.x, e.z, true);
       }
       if (e.attackSubMode === 1) {
         for (const offset of [-0.55, -0.27, 0, 0.27, 0.55]) {
@@ -2822,7 +2975,6 @@ export class SkylineSparkEngine {
         }
       }
     } else if (e.kind === 'catnap') {
-      // CatNap Boss: Swirling Crimson RED SMOKE Wave + 4-Way Sleep-Mist Orbs!
       e.attackSubMode = (e.attackSubMode + 1) % 2;
       e.vx = Math.sin(e.attackAngle) * 11.4;
       e.vz = Math.cos(e.attackAngle) * 11.4;
@@ -2831,28 +2983,28 @@ export class SkylineSparkEngine {
       this.spawnParticles(e.x, 1.1, e.z, 28, new THREE.Color(0xf43f5e), 7.5);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.4);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(17, e.x, e.z, true);
+        this.damagePlayer(Math.round(15 * dmgScale), e.x, e.z, true);
       }
       if (e.attackSubMode === 1) {
         for (const offset of [-0.48, -0.16, 0.16, 0.48]) {
           const a = e.attackAngle + offset;
-          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.5, Math.cos(a) * 8.5, 11, false, 1.35, 0xf43f5e);
+          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.6, Math.cos(a) * 8.6, 11, false, 1.35, 0xf43f5e);
         }
       }
     } else if (e.kind === 'freddy') {
       e.attackSubMode = (e.attackSubMode + 1) % 2;
-      e.vx = Math.sin(e.attackAngle) * 10.5;
-      e.vz = Math.cos(e.attackAngle) * 10.5;
+      e.vx = Math.sin(e.attackAngle) * 10.8;
+      e.vz = Math.cos(e.attackAngle) * 10.8;
       this.spawnShockwave(e.x, e.z, 0.6, e.telegraphRadius, new THREE.Color(0xf59e0b), 0.44);
       this.spawnParticles(e.x, 0.8, e.z, 22, new THREE.Color(0x38bdf8), 7.0);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.38);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(16, e.x, e.z, true);
+        this.damagePlayer(Math.round(15 * dmgScale), e.x, e.z, true);
       }
       if (e.attackSubMode === 1) {
         for (const offset of [-0.45, -0.15, 0.15, 0.45]) {
           const a = e.attackAngle + offset;
-          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.4, Math.cos(a) * 8.4, 11, false, 1.3, 0x38bdf8);
+          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.6, Math.cos(a) * 8.6, 11, false, 1.3, 0x38bdf8);
         }
       }
     } else if (e.kind === 'huggy') {
@@ -2862,27 +3014,27 @@ export class SkylineSparkEngine {
       this.spawnShockwave(e.x, e.z, 0.6, e.telegraphRadius, new THREE.Color(0x3b82f6), 0.44);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.38);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(17, e.x, e.z, true);
+        this.damagePlayer(Math.round(15 * dmgScale), e.x, e.z, true);
       }
       if (e.attackSubMode === 1) {
         for (const offset of [-0.4, 0, 0.4]) {
           const a = e.attackAngle + offset;
-          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.4, Math.cos(a) * 8.4, 12, false, 1.2, 0x3b82f6);
+          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.4, Math.cos(a) * 8.4, 11, false, 1.2, 0x3b82f6);
         }
       }
     } else if (e.kind === 'kissy') {
       e.attackSubMode = (e.attackSubMode + 1) % 2;
-      e.vx = Math.sin(e.attackAngle) * 12.6;
-      e.vz = Math.cos(e.attackAngle) * 12.6;
+      e.vx = Math.sin(e.attackAngle) * 12.4;
+      e.vz = Math.cos(e.attackAngle) * 12.4;
       this.spawnShockwave(e.x, e.z, 0.6, e.telegraphRadius, new THREE.Color(0xf472b6), 0.42);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
       if (Math.hypot(this.px - e.x, this.pz - e.z) <= e.telegraphRadius + 0.35) {
-        this.damagePlayer(16, e.x, e.z, true);
+        this.damagePlayer(Math.round(14 * dmgScale), e.x, e.z, true);
       }
       if (e.attackSubMode === 1) {
-        for (const offset of [-0.6, -0.3, 0, 0.3, 0.6]) {
+        for (const offset of [-0.55, -0.25, 0, 0.25, 0.55]) {
           const a = e.attackAngle + offset;
-          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.6, Math.cos(a) * 8.6, 11, false, 1.2, 0xf472b6);
+          this.spawnProjectile(e.x, e.z, Math.sin(a) * 8.5, Math.cos(a) * 8.5, 10, false, 1.2, 0xf472b6);
         }
       }
     }
@@ -2948,7 +3100,7 @@ export class SkylineSparkEngine {
         }
       }
 
-      if (p.life <= 0 || Math.abs(p.x) > WORLD_HALF_SIZE + 3 || Math.abs(p.z) > WORLD_HALF_SIZE + 3) {
+      if (p.life <= 0 || Math.abs(p.x) > WORLD_HALF_SIZE + 2 || Math.abs(p.z) > WORLD_HALF_SIZE + 2) {
         p.active = false;
         p.mesh.visible = false;
       }
@@ -2993,9 +3145,9 @@ export class SkylineSparkEngine {
       const dx = this.px - c.x;
       const dz = this.pz - c.z;
       const dist = Math.hypot(dx, dz);
-      const magnetRange = c.age > 0.6 ? 26 : 5.5;
+      const magnetRange = c.age > 0.5 ? 36 : 6.0;
       if (dist < magnetRange) {
-        const pull = c.age > 0.6 ? 22 : 12;
+        const pull = c.age > 0.5 ? 24 : 12;
         c.x += (dx / Math.max(dist, 0.01)) * pull * dt;
         c.z += (dz / Math.max(dist, 0.01)) * pull * dt;
         c.y = THREE.MathUtils.damp(c.y, this.py + 1.0, 8, dt);
@@ -3004,10 +3156,13 @@ export class SkylineSparkEngine {
       c.mesh.position.set(c.x, c.y, c.z);
       c.mesh.rotation.y += dt * 4.5;
 
-      if (dist < 1.1) {
+      if (dist < 1.15) {
         c.active = false;
         c.mesh.visible = false;
         this.coinBank += c.value;
+        if (this.encounterStage === 'explore' || this.encounterStage === 'chase') {
+          this.sprintBoostTimer = Math.max(this.sprintBoostTimer, 1.35);
+        }
         synthAudio.playCoinPickup();
       }
     }
@@ -3167,7 +3322,7 @@ export class SkylineSparkEngine {
       wy,
       wz,
       age: 0,
-      maxAge: 0.82,
+      maxAge: 0.88,
       scale,
     });
     if (this.callouts.length > 10) this.callouts.shift();
@@ -3182,11 +3337,12 @@ export class SkylineSparkEngine {
     }
   }
 
-  // --- Kid Hero & Rainy Horror City Streets Animations ---
+  // --- Hero & Indoor Campaign World Animations ---
 
   private updateTitlePose(dt: number): void {
     this.titleSpinAngle += dt * (this.customizingFocus ? 0.62 : 0.35);
-    this.hero.root.position.set(0, 0, 0);
+    const previewZ = this.campaignId === 'poppy' ? 14 : 10;
+    this.hero.root.position.set(0, 0, previewZ);
     this.hero.root.rotation.y = 0.55 + Math.sin(this.titleSpinAngle) * 0.45;
     this.animateHeroIdle(dt);
   }
@@ -3307,78 +3463,74 @@ export class SkylineSparkEngine {
     }
   }
 
-  private updateCityStreetsAmbience(dt: number): void {
+  private updateCampaignWorldAmbience(dt: number): void {
     const t = this.elapsed;
-    const isHorror = this.getCurrentLevelDef().lightingPreset === 'horror';
 
-    // 1. Soft Twilight Drizzle ONLY in Horror-Themed Levels
-    if (isHorror) {
-      const seeds = this.world.rainSeeds;
-      _quat.setFromEuler(_euler.set(0.06, 0, -0.04));
-      _scale.set(1, 1, 1);
-      for (let i = 0; i < seeds.length; i++) {
-        const s = seeds[i];
-        s.y -= s.speed * dt;
-        if (s.y < 0.2) s.y = 16.5;
-        _v2.set(this.px + s.x, s.y, this.pz + s.z);
-        _mat4.compose(_v2, _quat, _scale);
-        this.world.rainMesh.setMatrixAt(i, _mat4);
-      }
-      this.world.rainMesh.instanceMatrix.needsUpdate = true;
-
-      // 2. Warm Flickering Streetlights ONLY in Horror-Themed Levels
-      this.world.flickerLamps.forEach((lamp, idx) => {
-        const mat = lamp.material as THREE.MeshStandardMaterial;
-        const flicker = Math.sin(t * 15 + idx * 4.3) * Math.sin(t * 4.7 + idx);
-        mat.emissiveIntensity = flicker > 0.58 ? 0.55 : 2.4;
-      });
+    // Scroll Make-A-Friend Factory conveyor belt texture
+    if (this.campaignId === 'poppy') {
+      this.textures.conveyorBeltAlbedo.offset.y = (this.textures.conveyorBeltAlbedo.offset.y - dt * 0.55) % 1;
     }
 
-    // 3. Cute Police Cruiser Red & Blue Lightbar
-    const policeToggle = Math.floor(t * 6.5) % 2 === 0;
-    (this.world.policeRedMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = policeToggle
-      ? isHorror
-        ? 3.4
-        : 1.6
-      : 0.2;
-    (this.world.policeBlueMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = policeToggle
-      ? 0.2
-      : isHorror
-        ? 3.4
-        : 1.6;
+    // Flickering Lab 1006 / Safe Room warning bulbs
+    this.world.flickerLamps.forEach((lamp, idx) => {
+      const mat = lamp.material as THREE.MeshStandardMaterial;
+      const flicker = Math.sin(t * 14 + idx * 4.1) * Math.sin(t * 4.5 + idx);
+      mat.emissiveIntensity = flicker > 0.52 ? 0.6 : 2.6;
+    });
 
-    // 4. Toy Star Beacons & District Plaza Glow
+    // Red Smoke Vent beacons & ground mist pulse
     this.world.beaconLights.forEach((b, idx) => {
-      b.rotation.y += dt * 1.8;
       const mat = b.material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = isHorror ? 1.4 + Math.sin(t * 4.2 + idx * 2.1) * 0.6 : 0.35;
+      mat.emissiveIntensity = 1.6 + Math.sin(t * 3.8 + idx * 2.0) * 0.7;
     });
-    this.world.horrorMistMeshes.forEach((m, idx) => {
+    this.world.redSmokeMeshes.forEach((m, idx) => {
       const mat = m.material as THREE.MeshBasicMaterial;
-      mat.opacity = isHorror
-        ? 0.14 + Math.sin(t * 1.4 + idx * 2.0) * 0.04
-        : 0.05;
+      mat.opacity = 0.16 + Math.sin(t * 1.6 + idx * 1.4) * 0.06;
     });
+
+    // Wayfinder Objective Beacon animation during Exploration
+    if (this.world.objectiveBeacon.visible) {
+      const pulse = 1 + Math.sin(t * 4.4) * 0.14;
+      this.world.objectiveRing.scale.set(pulse, pulse, 1);
+      this.world.objectiveArrow.position.y = 3.25 + Math.sin(t * 4.8) * 0.42;
+      this.world.objectiveArrow.rotation.y += dt * 2.2;
+    }
+    // Animate interactive Circuit Switch, Hydraulic Blast Doors, Speed Pads & Surge Wall
+    this.world.updateInteractiveProps(dt, t);
   }
 
   private updateCamera(dt: number): void {
-    let targetFrustum = 15.2;
+    let targetFrustum = 15.8;
     if (this.phase === 'title') {
-      targetFrustum = this.customizingFocus ? 7.2 : 9.0;
-      _v3.set(this.customizingFocus ? 0 : -1.5, 1.1, this.customizingFocus ? 0.4 : 1.4);
-    } else if (this.phase === 'upgrade' || this.phase === 'levelclear') {
-      targetFrustum = 10.2;
+      const previewZ = this.campaignId === 'poppy' ? 14 : 10;
+      targetFrustum = this.customizingFocus ? 7.2 : 9.4;
+      _v3.set(this.customizingFocus ? 0 : -1.5, 1.1, previewZ + (this.customizingFocus ? 0.4 : 1.0));
+    } else if (this.phase === 'upgrade') {
+      targetFrustum = 10.5;
       _v3.set(this.px, 1.1, this.pz);
     } else {
-      targetFrustum = this.activePowerup === 'flight' ? 17.5 : this.attackMode === 'nova' ? 13.2 : 15.2;
-      _v3.set(this.px, 0.9 + this.py * 0.4, this.pz);
+      targetFrustum =
+        this.campaignId === 'tunnel'
+          ? 17.8
+          : this.activePowerup === 'flight'
+            ? 18.0
+            : this.sprintBoostTimer > 0
+              ? 17.4
+              : this.encounterStage === 'boss'
+                ? 17.0
+                : this.attackMode === 'nova'
+                  ? 13.6
+                  : 15.8;
+      // In Act 2 Tunnel, look slightly ahead (-Z) so upcoming arrows, pads & laser gates are always crystal clear!
+      const tunnelLookAheadZ = this.campaignId === 'tunnel' ? -3.4 : 0;
+      _v3.set(this.px * (this.campaignId === 'tunnel' ? 0.55 : 1), 0.9 + this.py * 0.4, this.pz + tunnelLookAheadZ);
     }
 
     this.camFocus.x = THREE.MathUtils.damp(this.camFocus.x, _v3.x, 7.2, dt);
     this.camFocus.y = THREE.MathUtils.damp(this.camFocus.y, _v3.y, 7.2, dt);
     this.camFocus.z = THREE.MathUtils.damp(this.camFocus.z, _v3.z, 7.2, dt);
 
-    this.keyLight.position.set(this.camFocus.x + 16, 22, this.camFocus.z + 12);
+    this.keyLight.position.set(this.camFocus.x + 16, 22, this.camFocus.z + 14);
     this.keyLight.target.position.set(this.camFocus.x, 0, this.camFocus.z);
     this.keyLight.target.updateMatrixWorld();
 
@@ -3411,6 +3563,9 @@ export class SkylineSparkEngine {
   // --- HUD Snapshot Emission ---
 
   private emitHud(): void {
+    const camp = this.getCampaignDef();
+    const curEnc = this.getCurrentEncounter();
+
     const projectedCallouts: FloatingCallout[] = this.callouts.map((c) => {
       _proj.set(c.wx, c.wy, c.wz).project(this.camera);
       return {
@@ -3423,32 +3578,47 @@ export class SkylineSparkEngine {
       };
     });
 
-    const bosses: BossHudInfo[] = this.enemies
-      .filter((e) => e.isBoss)
-      .map((e) => ({
-        id: e.id,
-        kind: e.kind as BossHudInfo['kind'],
-        name: e.name,
-        color: e.bossColor,
-        hpRatio: Math.max(0, e.hp / e.maxHp),
-        portraitUrl:
-          e.kind === 'huggy'
-            ? HUGGY_PORTRAIT_URL
-            : e.kind === 'kissy'
-              ? KISSY_PORTRAIT_URL
-              : e.kind === 'mommy'
-                ? MOMMY_PORTRAIT_URL
-                : e.kind === 'catnap'
-                  ? CATNAP_PORTRAIT_URL
-                  : FREDDY_PORTRAIT_URL,
-      }));
+    const bosses: BossHudInfo[] = this.enemies.map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      name: e.name,
+      color: e.bossColor,
+      hpRatio: Math.max(0, e.hp / e.maxHp),
+      isFinalBoss: e.isFinalBoss,
+      enraged: e.enraged,
+      portraitUrl: getEnemyPortraitUrl(e.kind),
+    }));
 
     const blips: MinimapBlip[] = [];
+    if (this.phase === 'playing') {
+      if (this.roomSwitchState === 'locked' && this.activeSwitchPos) {
+        blips.push({
+          x: this.activeSwitchPos.x / WORLD_HALF_SIZE,
+          z: this.activeSwitchPos.z / WORLD_HALF_SIZE,
+          kind: 'objective',
+          color: curEnc?.accentColor ?? '#f59e0b',
+        });
+      } else if (this.campaignId === 'tunnel' && this.tunnelStage === 2) {
+        blips.push({
+          x: 0,
+          z: -28 / WORLD_HALF_SIZE,
+          kind: 'objective',
+          color: '#ffc857',
+        });
+      } else if (this.encounterStage === 'explore' && curEnc) {
+        blips.push({
+          x: curEnc.triggerX / WORLD_HALF_SIZE,
+          z: curEnc.triggerZ / WORLD_HALF_SIZE,
+          kind: 'objective',
+          color: curEnc.accentColor,
+        });
+      }
+    }
     for (const e of this.enemies) {
       blips.push({
         x: e.x / WORLD_HALF_SIZE,
         z: e.z / WORLD_HALF_SIZE,
-        kind: e.isBoss ? 'boss' : 'enemy',
+        kind: 'boss',
         color: e.bossColor,
       });
     }
@@ -3475,28 +3645,53 @@ export class SkylineSparkEngine {
     });
 
     const dashCdMax = Math.max(0.32, 0.9 * Math.pow(0.82, this.upgradeLevels.starlight_boots));
-    const lvlDef = this.getCurrentLevelDef();
+    const objectiveText =
+      this.campaignId === 'tunnel'
+        ? this.tunnelStage === 0
+          ? 'Follow arrows! Step on YELLOW PAD to shut off Laser Gate 1'
+          : this.tunnelStage === 1
+            ? this.roomSwitchState === 'opened'
+              ? 'Laser Gate 1 open! Sprint forward to the next speed pad!'
+              : 'Step on CYAN PAD to shut off Laser Gate 2!'
+            : 'EXIT OPEN! Run into the GOLDEN PORTAL to enter Freddy’s Diner!'
+        : this.encounterStage === 'explore' || this.encounterStage === 'chase'
+          ? curEnc
+            ? curEnc.objectiveHint
+            : 'Campaign Complete!'
+          : curEnc
+            ? curEnc.isFinalBoss
+              ? `FINAL BOSS: Defeat ${curEnc.name}`
+              : `Defeat ${curEnc.name} in ${curEnc.roomName}`
+            : '';
 
     this.onHudUpdate({
       phase: this.phase,
-      level: this.level,
-      levelName: lvlDef.name,
-      cityBlock: this.cityBlock,
-      cityBlockName: this.getCityBlockName(this.cityBlock),
-      lightingPreset: lvlDef.lightingPreset,
-      completedLevels: [...this.completedLevels],
+      campaignId: this.campaignId,
+      chapterNumber: camp.chapterNumber,
+      totalChapters: CAMPAIGN_CHAPTER_ORDER.length,
+      campaignTitle: camp.title,
+      venueName: camp.venueName,
+      completedCampaigns: [...this.completedCampaigns],
+      encounterIndex:
+        this.campaignId === 'tunnel'
+          ? this.tunnelStage + 1
+          : Math.min(camp.encounters.length, this.encounterIndex + 1),
+      totalEncounters: this.campaignId === 'tunnel' ? 3 : camp.encounters.length,
+      encounterStage: this.encounterStage,
+      currentRoomName: this.currentRoomName,
+      objectiveText,
+      canOpenWorkshop:
+        this.phase === 'playing' &&
+        this.encounterStage === 'explore' &&
+        this.campaignId !== 'tunnel' &&
+        this.chapterTransitionDelay <= 0,
+      lightingPreset: camp.lightingPreset,
       hp: Math.ceil(this.hp),
       maxHp: this.maxHp,
       exoShield: Math.ceil(this.exoShield),
       overdrive: Math.floor(this.overdrive),
       dashCooldownRatio: Math.max(0, Math.min(1, this.dashCooldown / dashCdMax)),
       heavyCooldownRatio: Math.max(0, Math.min(1, this.heavyCooldown / 0.95)),
-      wave: this.wave,
-      wavesInLevel: lvlDef.wavesCount,
-      endless: this.endless,
-      zoneName: this.zoneName,
-      inHorrorZone: this.inHorrorZone,
-      enemiesRemaining: this.enemies.length,
       bosses,
       activePowerup: this.activePowerup,
       powerupRemaining: Math.ceil(this.powerupTimer),
@@ -3515,6 +3710,9 @@ export class SkylineSparkEngine {
       shopOffers: [...this.shopOffers],
       rerollCost: this.rerollCost,
       bannerText: this.bannerText,
+      storyBeat: this.storyBeat,
+      activeChase: this.activeChase ? { ...this.activeChase } : null,
+      speedBoostActive: this.sprintBoostTimer > 0,
       callouts: projectedCallouts,
       speechBubbles: projectedSpeech,
       playerNormX: this.px / WORLD_HALF_SIZE,
@@ -3604,10 +3802,12 @@ export class SkylineSparkEngine {
     synthAudio.setMusicActive(false);
     synthAudio.stopGroove();
     synthAudio.stopSpeech();
+    characterVoices.stop();
 
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('resize', this.handleResize);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);

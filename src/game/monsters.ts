@@ -15,7 +15,9 @@ export type EnemyKind =
   | 'mommy'
   | 'catnap'
   | 'boxy'
-  | 'yarnaby';
+  | 'yarnaby'
+  | 'springtrap'
+  | 'prototype';
 
 export interface EnemyRig {
   root: THREE.Group;
@@ -89,16 +91,28 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextureSet):
   };
 
   const isTallBoss =
-    kind === 'huggy' || kind === 'kissy' || kind === 'mommy' || kind === 'catnap';
+    kind === 'huggy' ||
+    kind === 'kissy' ||
+    kind === 'mommy' ||
+    kind === 'catnap' ||
+    kind === 'springtrap' ||
+    kind === 'prototype';
   const isAnimatronic =
-    kind === 'freddy' || kind === 'chica' || kind === 'foxy' || kind === 'bonnie';
-  const shadowSize = isTallBoss
-    ? 3.1
-    : kind === 'freddy' || kind === 'boxy' || kind === 'yarnaby'
-      ? 2.4
-      : isAnimatronic || kind === 'brute'
-        ? 2.0
-        : 1.5;
+    kind === 'freddy' ||
+    kind === 'chica' ||
+    kind === 'foxy' ||
+    kind === 'bonnie' ||
+    kind === 'springtrap';
+  const shadowSize =
+    kind === 'prototype' || kind === 'springtrap'
+      ? 3.7
+      : isTallBoss
+        ? 3.1
+        : kind === 'freddy' || kind === 'boxy' || kind === 'yarnaby'
+          ? 2.4
+          : isAnimatronic || kind === 'brute'
+            ? 2.0
+            : 1.5;
 
   const shadowDisc = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(shadowSize, shadowSize)),
@@ -136,9 +150,355 @@ export function createEnemyRig(kind: EnemyKind, textures: ProceduralTextureSet):
   const toothWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28 }));
 
   // =========================================================================
+  // 0A. FIVE NIGHTS AT FREDDY'S FINAL BOSS: SPRINGTRAP (DECAYED SPRINGLOCK RABBIT)
+  // =========================================================================
+  if (kind === 'springtrap') {
+    const scale = 1.46;
+    body.scale.setScalar(scale);
+
+    primaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.springtrapFurAlbedo,
+        bumpMap: textures.furBump,
+        bumpScale: 0.042,
+        color: 0x9aa35c,
+        roughness: 0.82,
+        metalness: 0.14,
+      }),
+    );
+    const wornBellyMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x8a9154,
+        bumpMap: textures.furBump,
+        bumpScale: 0.03,
+        roughness: 0.86,
+      }),
+    );
+    const rustedEndoMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x383230,
+        roughness: 0.45,
+        metalness: 0.86,
+      }),
+    );
+    const phantomEyeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xecfccb,
+        emissive: new THREE.Color(0xa3e635),
+        emissiveIntensity: 3.1,
+      }),
+    );
+    const cableMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1a1e26,
+        roughness: 0.55,
+        metalness: 0.4,
+      }),
+    );
+
+    // Armored tattered rabbit torso with exposed metallic endoskeleton chest ribs!
+    const torso = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.4, 0.46, 0.94, 12)), primaryMat);
+    torso.position.y = 1.34;
+    torso.scale.set(1.12, 1, 0.86);
+    torso.castShadow = true;
+    body.add(torso);
+
+    const belly = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.32, 12, 10)), wornBellyMat);
+    belly.position.set(0, 1.24, 0.25);
+    belly.scale.set(0.95, 1.1, 0.48);
+    body.add(belly);
+
+    // Torn torso cutaway cavity exposing springlock steel ribs & dark wiring
+    const chestHole = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.4, 0.14)), blackSocketMat);
+    chestHole.position.set(0.06, 1.34, 0.37);
+    body.add(chestHole);
+    for (let i = 0; i < 3; i++) {
+      const rib = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.34, 6)), rustedEndoMat);
+      rib.rotation.z = Math.PI / 2;
+      rib.position.set(0.06, 1.22 + i * 0.11, 0.42);
+      body.add(rib);
+    }
+
+    // Exposed shoulder cable coils & single weathered black button
+    const button = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10)), blackSocketMat);
+    button.rotation.x = Math.PI / 2;
+    button.position.set(-0.08, 1.56, 0.41);
+    const wireL = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.14, 0.024, 6, 12, Math.PI)), cableMat);
+    wireL.position.set(-0.44, 1.66, 0.14);
+    wireL.rotation.y = 0.5;
+    body.add(button, wireL);
+
+    const pelvis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.74, 0.26, 0.5)), primaryMat);
+    pelvis.position.y = 0.82;
+    body.add(pelvis);
+
+    // Iconic Springtrap Head: Asymmetric Torn Right Ear, Deep Sockets, Haunting Silver-Lime Eyes, Hinged Jaw!
+    const head = new THREE.Group();
+    head.position.set(0, 2.08, 0.05);
+    body.add(head);
+
+    const skull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.58, 0.6)), primaryMat);
+    skull.castShadow = true;
+    head.add(skull);
+
+    const snout = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.22, 0.28)), wornBellyMat);
+    snout.position.set(0, -0.09, 0.35);
+    const nose = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.08, 8, 8)), blackSocketMat);
+    nose.scale.set(1.25, 0.85, 0.9);
+    nose.position.set(0, -0.01, 0.49);
+    head.add(snout, nose);
+
+    // Left Rabbit Ear (Tall & Hinged)
+    const earL = new THREE.Group();
+    earL.position.set(-0.19, 0.29, 0);
+    earL.rotation.z = 0.14;
+    const earLLow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.38, 0.11)), primaryMat);
+    earLLow.position.y = 0.19;
+    const earLHinge = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.13, 6)), rustedEndoMat);
+    earLHinge.rotation.z = Math.PI / 2;
+    earLHinge.position.y = 0.4;
+    const earLTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.15, 0.36, 0.1)), primaryMat);
+    earLTop.position.set(0, 0.56, 0.08);
+    earLTop.rotation.x = 0.34;
+    earL.add(earLLow, earLHinge, earLTop);
+    head.add(earL);
+
+    // Right Rabbit Ear (Iconic Broken/Torn Half-Ear with Exposed Steel Endoskeleton Rods!)
+    const earR = new THREE.Group();
+    earR.position.set(0.19, 0.29, 0);
+    earR.rotation.z = -0.18;
+    const earRLow = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.34, 0.11)), primaryMat);
+    earRLow.position.y = 0.17;
+    const brokenRod1 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.26, 6)), brightSteelMat);
+    brokenRod1.position.set(-0.03, 0.44, 0);
+    brokenRod1.rotation.z = 0.22;
+    const brokenRod2 = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 6)), rustedEndoMat);
+    brokenRod2.position.set(0.04, 0.41, 0.02);
+    brokenRod2.rotation.z = -0.35;
+    earR.add(earRLow, brokenRod1, brokenRod2);
+    head.add(earR);
+
+    // Menacing Heavy Eyelids & Haunting Phantom Eyes
+    for (const sx of [-0.15, 0.15]) {
+      const sock = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.115, 10, 10)), blackSocketMat);
+      sock.position.set(sx, 0.09, 0.28);
+      const lid = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.06, 0.08)), primaryMat);
+      lid.position.set(sx, 0.17, 0.32);
+      lid.rotation.z = sx < 0 ? -0.22 : 0.22;
+      const iris = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.046, 8, 8)), phantomEyeMat);
+      iris.position.set(sx, 0.09, 0.375);
+      head.add(sock, lid, iris);
+    }
+
+    // Wide Hinged Springlock Jaw with Aged Teeth
+    jaw = new THREE.Group();
+    jaw.position.set(0, -0.22, 0.15);
+    const jawBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.14, 0.36)), primaryMat);
+    jawBox.position.set(0, -0.05, 0.13);
+    const jawInner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 0.09, 0.3)), blackSocketMat);
+    jawInner.position.set(0, 0.01, 0.13);
+    jaw.add(jawBox, jawInner);
+    const agedToothMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe7e5c5, roughness: 0.45 }));
+    for (let i = -2; i <= 2; i++) {
+      const t = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.055, 0.08, 0.04)), agedToothMat);
+      t.position.set(i * 0.08, 0.05, 0.3);
+      jaw.add(t);
+    }
+    head.add(jaw);
+
+    // Articulated Heavy Springlock Limbs + Exposed Steel Endoskeleton Feet
+    leftArm.position.set(-0.56, 1.68, 0);
+    leftArm.add(buildAnimatronicLimb(primaryMat, rustedEndoMat, 0.14, 0.42, 0.125, 0.4, trackGeo));
+    const clawL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.2, 0.22)), rustedEndoMat);
+    clawL.position.y = -0.96;
+    leftArm.add(clawL);
+
+    rightArm.position.set(0.56, 1.68, 0);
+    rightArm.add(buildAnimatronicLimb(primaryMat, rustedEndoMat, 0.14, 0.42, 0.125, 0.4, trackGeo));
+    rightArm.add(clawL.clone());
+
+    leftLeg.position.set(-0.24, 0.78, 0);
+    leftLeg.add(buildAnimatronicLimb(primaryMat, rustedEndoMat, 0.15, 0.34, 0.11, 0.34, trackGeo));
+    const endoFootL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.12, 0.44)), rustedEndoMat);
+    endoFootL.position.set(0, -0.76, 0.1);
+    leftLeg.add(endoFootL);
+
+    rightLeg.position.set(0.24, 0.78, 0);
+    rightLeg.add(buildAnimatronicLimb(primaryMat, rustedEndoMat, 0.15, 0.34, 0.11, 0.34, trackGeo));
+    rightLeg.add(endoFootL.clone());
+
+    body.add(leftArm, rightArm, leftLeg, rightLeg);
+
+  // =========================================================================
+  // 0B. POPPY PLAYTIME FINAL BOSS: THE PROTOTYPE (EXPERIMENT 1006)
+  // =========================================================================
+  } else if (kind === 'prototype') {
+    const scale = 1.18;
+    body.scale.setScalar(scale);
+
+    primaryMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a313e,
+        roughness: 0.32,
+        metalness: 0.88,
+      }),
+    );
+    const chromeSteelMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd4dde8,
+        roughness: 0.2,
+        metalness: 0.94,
+      }),
+    );
+    const crimsonCoreMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff2a4b,
+        emissive: new THREE.Color(0xef4444),
+        emissiveIntensity: 3.0,
+        roughness: 0.15,
+      }),
+    );
+    const salvagedPinkMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xdb2777, roughness: 0.52, metalness: 0.12 }),
+    );
+    const salvagedBlueMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.58, metalness: 0.1 }),
+    );
+    const wireMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.42, metalness: 0.5 }),
+    );
+
+    // Towering Articulated Cybernetic Spine & Hydraulic Ribcage Core
+    const spine = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.2, 0.28, 1.7, 10)), primaryMat);
+    spine.position.y = 2.25;
+    spine.castShadow = true;
+    body.add(spine);
+
+    for (let i = 0; i < 4; i++) {
+      const rib = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.46 - i * 0.04, 0.055, 8, 14, Math.PI * 1.4)), chromeSteelMat);
+      rib.position.set(0, 1.85 + i * 0.3, 0.06);
+      rib.rotation.x = Math.PI / 2;
+      rib.rotation.z = -Math.PI * 0.2;
+      rib.castShadow = true;
+      body.add(rib);
+    }
+
+    // Glowing Crimson Reactor Core inside Ribcage
+    const reactor = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.28, 1)), crimsonCoreMat);
+    reactor.position.set(0, 2.38, 0.12);
+    body.add(reactor);
+
+    // Salvaged Factory Toy Armor Shards mounted asymmetrically across back shoulders (Experiment 1006 lore!)
+    const shoulderPlateL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.32, 0.42)), salvagedBlueMat);
+    shoulderPlateL.position.set(-0.62, 2.95, -0.05);
+    shoulderPlateL.rotation.z = 0.24;
+    const shoulderPlateR = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.26, 10, 10)), salvagedPinkMat);
+    shoulderPlateR.position.set(0.64, 2.92, -0.08);
+    body.add(shoulderPlateL, shoulderPlateR);
+
+    // Menacing Angular Mechanical Skull Frame + Single Piercing Crimson Optic Eye + Hinged Jaw Clamps
+    const head = new THREE.Group();
+    head.position.set(0, 3.42, 0.18);
+    body.add(head);
+
+    const skullFrame = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.46, 0)), primaryMat);
+    skullFrame.scale.set(1.05, 1.15, 0.95);
+    skullFrame.castShadow = true;
+    head.add(skullFrame);
+
+    const opticRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.2, 0.055, 8, 16)), chromeSteelMat);
+    opticRim.position.set(0, 0.06, 0.38);
+    const opticLens = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 12, 12)), crimsonCoreMat);
+    opticLens.position.set(0, 0.06, 0.36);
+    head.add(opticRim, opticLens);
+
+    // Articulated Mechanical Mandible Jaw
+    jaw = new THREE.Group();
+    jaw.position.set(0, -0.26, 0.18);
+    const mandible = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.14, 0.36)), chromeSteelMat);
+    mandible.position.set(0, -0.04, 0.12);
+    jaw.add(mandible);
+    for (let i = -2; i <= 2; i++) {
+      const spike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.03, 0.14, 5)), chromeSteelMat);
+      spike.position.set(i * 0.085, 0.08, 0.26);
+      jaw.add(spike);
+    }
+    head.add(jaw);
+
+    // Iconic Giant Elongated Multi-Jointed Needle-Fingered Steel Claw Arms!
+    const buildPrototypeClawArm = (side: number): THREE.Group => {
+      const g = new THREE.Group();
+      const shoulder = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.22, 10, 10)), primaryMat);
+      const upper = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.075, 1.05, 8)), primaryMat);
+      upper.position.set(side * 0.18, -0.52, 0.12);
+      upper.rotation.z = side * 0.28;
+      upper.castShadow = true;
+      const piston = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.9, 6)), wireMat);
+      piston.position.set(side * 0.28, -0.5, 0.18);
+      piston.rotation.z = side * 0.28;
+
+      const elbow = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.16, 8, 8)), chromeSteelMat);
+      elbow.position.set(side * 0.34, -1.04, 0.22);
+
+      const forearm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.06, 1.1, 8)), chromeSteelMat);
+      forearm.position.set(side * 0.22, -1.56, 0.38);
+      forearm.rotation.x = -0.25;
+      forearm.castShadow = true;
+
+      const palm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.26, 0.18)), primaryMat);
+      palm.position.set(side * 0.16, -2.1, 0.5);
+      g.add(shoulder, upper, piston, elbow, forearm, palm);
+
+      // 4 Long Articulated Needle-Claw Steel Fingers with Crimson Laser Tips!
+      const fingerGeo = trackGeo(new THREE.ConeGeometry(0.036, 0.68, 6));
+      for (let f = 0; f < 4; f++) {
+        const fx = (f - 1.5) * 0.11;
+        const finger = new THREE.Mesh(fingerGeo, chromeSteelMat);
+        finger.rotation.x = Math.PI - 0.24;
+        finger.position.set(side * 0.16 + fx, -2.52, 0.58 + Math.abs(fx) * 0.15);
+        finger.castShadow = true;
+        const tip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 6, 6)), crimsonCoreMat);
+        tip.position.set(side * 0.16 + fx, -2.84, 0.65);
+        g.add(finger, tip);
+      }
+      return g;
+    };
+
+    leftArm.position.set(-0.68, 2.86, 0);
+    leftArm.add(buildPrototypeClawArm(-1));
+    rightArm.position.set(0.68, 2.86, 0);
+    rightArm.add(buildPrototypeClawArm(1));
+
+    // Four Articulated Spider-Piston Mechanical Legs (two per leg group for dramatic stalking walk!)
+    const buildSpiderLegPair = (side: number): THREE.Group => {
+      const lg = new THREE.Group();
+      for (const zOff of [-0.32, 0.32]) {
+        const strut = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.05, 1.62, 8)), primaryMat);
+        strut.position.set(side * 0.34, -0.78, zOff);
+        strut.rotation.z = side * 0.34;
+        strut.rotation.x = zOff * 0.4;
+        strut.castShadow = true;
+        const knee = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.11, 8, 8)), chromeSteelMat);
+        knee.position.set(side * 0.58, -0.62, zOff * 1.15);
+        const footSpike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.08, 0.38, 6)), chromeSteelMat);
+        footSpike.rotation.x = Math.PI;
+        footSpike.position.set(side * 0.62, -1.5, zOff * 1.45);
+        lg.add(strut, knee, footSpike);
+      }
+      return lg;
+    };
+
+    leftLeg.position.set(-0.32, 1.66, 0);
+    leftLeg.add(buildSpiderLegPair(-1));
+    rightLeg.position.set(0.32, 1.66, 0);
+    rightLeg.add(buildSpiderLegPair(1));
+
+    body.add(leftArm, rightArm, leftLeg, rightLeg);
+
+  // =========================================================================
   // 1. POPPY PLAYTIME ANTAGONIST: MOMMY LONG LEGS (ELASTIC SPIDER-TOY BOSS!)
   // =========================================================================
-  if (kind === 'mommy') {
+  } else if (kind === 'mommy') {
     primaryMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf472b6,
