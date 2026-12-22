@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Play, RefreshCw, RotateCcw, Sparkles } from 'lucide-react';
 import {
   CAMPAIGN_CATALOG,
-  CampaignId,
+  CAMPAIGN_CHAPTER_ORDER,
   HeroCustomization,
   HudSnapshot,
   UPGRADE_CATALOG,
@@ -33,7 +33,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [customizerOpen, setCustomizerOpen] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#070912]/78 p-4">
+    <div data-menu className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#070912]/78 p-4">
       {!customizerOpen && (
         <div className="w-full max-w-3xl rounded-2xl border border-white/14 bg-[#111524]/98 p-6 sm:p-7 text-[#f1f5f9] shadow-2xl">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
@@ -131,6 +131,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
             <button
               type="button"
+              data-menu-default
               onClick={onCloseWorkshop}
               className="inline-flex items-center gap-2 rounded-lg bg-[#ff4d6d] px-6 py-2.5 font-display text-sm font-bold text-white transition-colors hover:bg-[#ff6581] whitespace-nowrap cursor-pointer"
             >
@@ -156,6 +157,7 @@ interface StateModalProps {
   heroName: string;
   onResume: () => void;
   onNextChapter: () => void;
+  onRetryFight: () => void;
   onRestart: () => void;
   onTitle: () => void;
 }
@@ -165,6 +167,7 @@ export const StateModals: React.FC<StateModalProps> = ({
   heroName,
   onResume,
   onNextChapter,
+  onRetryFight,
   onRestart,
   onTitle,
 }) => {
@@ -180,13 +183,14 @@ export const StateModals: React.FC<StateModalProps> = ({
   const isPaused = hud.phase === 'paused';
   const isChapterClear = hud.phase === 'chapterclear';
   const isVictory = hud.phase === 'victory';
+  const isDefeat = hud.phase === 'gameover';
   const currentCamp = CAMPAIGN_CATALOG[hud.campaignId];
-  const nextChapterId: CampaignId =
-    hud.campaignId === 'poppy' ? 'tunnel' : hud.campaignId === 'tunnel' ? 'fnaf' : 'poppy';
+  const nextChapterId =
+    CAMPAIGN_CHAPTER_ORDER[CAMPAIGN_CHAPTER_ORDER.indexOf(hud.campaignId) + 1] ?? CAMPAIGN_CHAPTER_ORDER[0];
   const nextCamp = CAMPAIGN_CATALOG[nextChapterId];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#070912]/80 p-4">
+    <div data-menu className="fixed inset-0 z-40 flex items-center justify-center bg-[#070912]/80 p-4">
       <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#111524]/98 p-6 text-center text-[#f1f5f9] shadow-2xl">
         <div className="text-xs font-semibold text-[#4ee2c0]">
           {isPaused
@@ -194,7 +198,7 @@ export const StateModals: React.FC<StateModalProps> = ({
             : isChapterClear
               ? `Act ${hud.chapterNumber} Cleared!`
               : isVictory
-                ? 'Full 3-Act Story Campaign Complete!'
+                ? `All ${hud.totalChapters} Acts Complete!`
                 : `Act ${hud.chapterNumber} · ${currentCamp.venueName}`}
         </div>
 
@@ -214,10 +218,10 @@ export const StateModals: React.FC<StateModalProps> = ({
             : isChapterClear
               ? `Next up: Act ${nextCamp.chapterNumber} — ${nextCamp.venueName}. All your Spark Coins, score & Workshop upgrades carry over!`
               : isVictory
-                ? `You stopped The Prototype in Playtime Co., outran the collapsing Secret Underground Power Tunnel, and severed Springtrap's stolen power core inside Freddy Fazbear's Diner!`
+                ? `From the toy factory to the carnival to your own streets, you beat every villain and turned the city's lights back on!`
                 : hud.campaignId === 'tunnel'
                   ? `The Lab 1006 overload wave caught up! Hit the glowing cyan speed pads and slam both bulkhead switches to escape into Freddy's Diner.`
-                  : `You fell inside ${currentCamp.venueName}. Visit the Hero Workshop between duels and grab super powerups to strike back!`}
+                  : `When the ground lights up, dash clear, then hit back. Your upgrades, coins and bag come with you.`}
         </p>
 
         <div className="mt-5 grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-[#0b0e18] py-3.5 px-2">
@@ -254,6 +258,7 @@ export const StateModals: React.FC<StateModalProps> = ({
           {isPaused && (
             <button
               type="button"
+              data-menu-default
               onClick={onResume}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#4ee2c0] px-5 py-2.5 font-display text-sm font-bold text-[#0e1320] transition-colors hover:bg-[#6ef0d2] cursor-pointer"
             >
@@ -265,6 +270,7 @@ export const StateModals: React.FC<StateModalProps> = ({
           {isChapterClear && (
             <button
               type="button"
+              data-menu-default
               onClick={onNextChapter}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#4ee2c0] px-5 py-2.5 font-display text-sm font-bold text-[#0e1320] transition-colors hover:bg-[#6ef0d2] cursor-pointer"
             >
@@ -273,18 +279,27 @@ export const StateModals: React.FC<StateModalProps> = ({
             </button>
           )}
 
+          {isDefeat && (
+            <button
+              type="button"
+              data-menu-default
+              onClick={onRetryFight}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#4ee2c0] px-5 py-2.5 font-display text-sm font-bold text-[#0e1320] transition-colors hover:bg-[#6ef0d2] cursor-pointer"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>{hud.campaignId === 'tunnel' ? 'Try Again' : 'Retry This Fight'}</span>
+            </button>
+          )}
+
           {!isChapterClear && (
             <button
               type="button"
+              data-menu-default={isVictory ? true : undefined}
               onClick={onRestart}
-              className={`inline-flex w-full items-center justify-center gap-2 rounded-lg px-5 py-2.5 font-display text-sm font-bold transition-colors cursor-pointer ${
-                isPaused || isVictory
-                  ? 'border border-white/15 bg-[#1a2038] text-white hover:border-white/30'
-                  : 'bg-[#ff4d6d] text-white hover:bg-[#ff6581]'
-              }`}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#1a2038] px-5 py-2.5 font-display text-sm font-bold text-white transition-colors hover:border-white/30 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
-              <span>{isVictory ? 'Play Full Campaign Again' : `Retry Act ${hud.chapterNumber}`}</span>
+              <span>{isVictory ? 'Play Full Campaign Again' : `Restart Act ${hud.chapterNumber} from Zero`}</span>
             </button>
           )}
 

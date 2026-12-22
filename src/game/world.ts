@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCarnival, createDowntown, LevelSet } from './newLevels';
 import { CampaignId, POWERUP_CATALOG, PowerupType } from './types';
 import { ProceduralTextureSet } from './textures';
 
@@ -23,6 +24,8 @@ export interface CampaignWorldDecor {
   objectiveArrow: THREE.Mesh;
   obstacles: { x: number; z: number; r: number }[];
   tunnelSpeedPads: { x: number; z: number; r: number }[];
+  /** Wet ground of the newer acts, which the realistic look mirrors. */
+  wetFloors: THREE.Mesh[];
   setCampaignMap: (campaignId: CampaignId) => void;
   setObjectiveBeacon: (x: number, z: number, visible: boolean, colorHex?: string) => void;
   configureSwitchAndDoor: (cfg: SwitchDoorConfig | null) => void;
@@ -248,6 +251,11 @@ export function createCampaignWorld(
   const tunnelGroup = new THREE.Group();
   const fnafGroup = new THREE.Group();
   group.add(poppyGroup, tunnelGroup, fnafGroup);
+  const levelSets: Partial<Record<CampaignId, LevelSet>> = {
+    carnival: createCarnival(),
+    downtown: createDowntown(),
+  };
+  for (const set of Object.values(levelSets)) group.add(set.group);
 
   const poppyObstacles: { x: number; z: number; r: number }[] = [];
   const tunnelObstacles: { x: number; z: number; r: number }[] = [];
@@ -1603,6 +1611,7 @@ export function createCampaignWorld(
     poppyGroup.visible = campaignId === 'poppy';
     tunnelGroup.visible = campaignId === 'tunnel';
     fnafGroup.visible = campaignId === 'fnaf';
+    for (const [id, set] of Object.entries(levelSets)) set.group.visible = campaignId === id;
     surgeWallGroup.visible = false;
     chaseBeamMesh.visible = false;
     obstacles.length = 0;
@@ -1611,7 +1620,7 @@ export function createCampaignWorld(
         ? poppyObstacles
         : campaignId === 'tunnel'
           ? tunnelObstacles
-          : fnafObstacles;
+          : (levelSets[campaignId]?.obstacles ?? fnafObstacles);
     for (const o of src) obstacles.push(o);
   };
 
@@ -1639,6 +1648,7 @@ export function createCampaignWorld(
     objectiveArrow,
     obstacles,
     tunnelSpeedPads,
+    wetFloors: Object.values(levelSets).map((set) => set.floor),
     setCampaignMap,
     setObjectiveBeacon,
     configureSwitchAndDoor,
@@ -1646,8 +1656,12 @@ export function createCampaignWorld(
     setSurgeWallZ,
     setChaseBeam,
     getDoorCollisionBlockers,
-    updateInteractiveProps,
+    updateInteractiveProps: (dt, elapsed) => {
+      updateInteractiveProps(dt, elapsed);
+      for (const set of Object.values(levelSets)) if (set.group.visible) set.update(dt, elapsed);
+    },
     dispose: () => {
+      for (const set of Object.values(levelSets)) set.dispose();
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());
     },

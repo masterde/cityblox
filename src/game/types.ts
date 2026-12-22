@@ -2,7 +2,7 @@ export type MaskStyle = 'none' | 'visor' | 'domino' | 'cowl' | 'halo';
 export type BackStyle = 'cape' | 'wings' | 'scarf' | 'rings';
 export type EmblemStyle = 'bolt' | 'star' | 'heart' | 'shield';
 export type LightingPreset = 'daylight' | 'horror';
-export type CampaignId = 'poppy' | 'tunnel' | 'fnaf';
+export type CampaignId = 'poppy' | 'tunnel' | 'fnaf' | 'carnival' | 'downtown';
 
 export type PowerupType =
   | 'muscles'
@@ -65,6 +65,16 @@ export const POWERUP_CATALOG: Record<PowerupType, PowerupDefinition> = {
   },
 };
 
+/** Bag slot order; slot n is used with number key n. */
+export const POWERUP_ORDER: PowerupType[] = ['lightsaber', 'muscles', 'flight', 'eyelaser', 'exoskeleton'];
+
+/** How many of one power-up the bag can hold. */
+export const BAG_STACK_LIMIT = 3;
+
+export function createEmptyBag(): Record<PowerupType, number> {
+  return { lightsaber: 0, muscles: 0, flight: 0, eyelaser: 0, exoskeleton: 0 };
+}
+
 export type CampaignEnemyKind =
   | 'boxy'
   | 'yarnaby'
@@ -118,6 +128,8 @@ export interface CampaignEncounterDef {
   doorRotY?: number;
   /** Live chase sequence triggered while approaching this encounter's override switch */
   chaseMode?: 'mommy_playcare' | 'foxy_cove';
+  /** What the villain says on arrival, in place of their usual greeting */
+  entrance?: string;
   /** Short non-blocking story beat displayed when moving toward this encounter */
   approachBeat?: {
     speaker: string;
@@ -140,11 +152,13 @@ export interface CampaignDefinition {
   skyHex: number;
   fogDensity: number;
   playerStartX: number;
+  /** Said when the act’s last boss falls */
+  outro?: { text: string; banner: string };
   playerStartZ: number;
   encounters: CampaignEncounterDef[];
 }
 
-export const CAMPAIGN_CHAPTER_ORDER: CampaignId[] = ['poppy', 'tunnel', 'fnaf'];
+export const CAMPAIGN_CHAPTER_ORDER: CampaignId[] = ['poppy', 'tunnel', 'fnaf', 'carnival', 'downtown'];
 
 export const CAMPAIGN_CATALOG: Record<CampaignId, CampaignDefinition> = {
   poppy: {
@@ -379,6 +393,10 @@ export const CAMPAIGN_CATALOG: Record<CampaignId, CampaignDefinition> = {
     fogDensity: 0.011,
     playerStartX: 0,
     playerStartZ: 24,
+    outro: {
+      text: 'Springtrap is finished! Wait… his cable runs out the back door, toward those carnival lights!',
+      banner: 'DINER CLEARED! FOLLOW THE CABLE!',
+    },
     encounters: [
       {
         id: 'fnaf-1',
@@ -507,6 +525,317 @@ export const CAMPAIGN_CATALOG: Record<CampaignId, CampaignDefinition> = {
           text: 'You traced my cable all the way here... step inside the Safe Room and witness true power!',
           color: '#84cc16',
           portraitKind: 'springtrap',
+        },
+      },
+    ],
+  },
+
+  carnival: {
+    id: 'carnival',
+    chapterNumber: 4,
+    title: 'Midnight Carnival',
+    venueName: 'Fazbear Midnight Carnival',
+    subtitle: 'Follow the cable out of the Diner to a carnival that only opens at midnight, and take the show back from Ringmaster Mommy.',
+    finalBossName: 'Ringmaster Mommy',
+    accentColor: '#ec4899',
+    badgeColor: '#facc15',
+    lightingPreset: 'horror',
+    skyHex: 0x0c0b16,
+    fogDensity: 0.0105,
+    playerStartX: 0,
+    playerStartZ: 25,
+    outro: {
+      text: 'The Big Top is closed for good! But the cable keeps going… all the way downtown!',
+      banner: 'CARNIVAL CLEARED! NEXT STOP: DOWNTOWN!',
+    },
+    encounters: [
+      {
+        id: 'carnival-1',
+        kind: 'yarnaby',
+        name: 'Yarnaby',
+        roomName: 'Carnival Gate',
+        objectiveHint: 'Head up the boardwalk into the carnival!',
+        triggerX: 0,
+        triggerZ: 14,
+        spawnX: 0,
+        spawnZ: 6,
+        hp: 330,
+        speed: 4.9,
+        damageScale: 1.08,
+        accentColor: '#facc15',
+        entrance: 'Step right up, little hero! The lion show starts with you!',
+        approachBeat: {
+          speaker: 'Ahmed',
+          text: 'The cable runs out the back of the Diner… into a carnival? At midnight?',
+          color: '#4ee2c0',
+          portraitKind: 'hero',
+        },
+      },
+      {
+        id: 'carnival-2',
+        kind: 'chica',
+        name: 'Chica',
+        roomName: 'Popcorn Alley',
+        objectiveHint: 'Hit the west switch to open Popcorn Alley!',
+        triggerX: -19,
+        triggerZ: 12,
+        spawnX: -25,
+        spawnZ: 6,
+        switchX: -12.5,
+        switchZ: 13.5,
+        doorX: -15.5,
+        doorZ: 12,
+        doorRotY: Math.PI / 2,
+        hp: 370,
+        speed: 4.2,
+        damageScale: 1.1,
+        accentColor: '#eab308',
+        entrance: 'Fresh popcorn! And tonight, the hero is the topping!',
+        approachBeat: {
+          speaker: 'Chica',
+          text: 'I got a new job, superhero! Come and taste the popcorn!',
+          color: '#eab308',
+          portraitKind: 'chica',
+        },
+      },
+      {
+        id: 'carnival-3',
+        kind: 'bonnie',
+        name: 'Bonnie',
+        roomName: 'Midnight Bandstand',
+        objectiveHint: 'Flip the bandstand breaker on the east side!',
+        triggerX: 19,
+        triggerZ: 10,
+        spawnX: 25,
+        spawnZ: 3,
+        switchX: 12.5,
+        switchZ: 11,
+        doorX: 15.5,
+        doorZ: 10,
+        doorRotY: Math.PI / 2,
+        hp: 430,
+        speed: 4.4,
+        damageScale: 1.14,
+        isMiniBoss: true,
+        accentColor: '#818cf8',
+        entrance: 'Welcome to my midnight show! Front row seats, just for you!',
+        approachBeat: {
+          speaker: 'Ahmed',
+          text: 'I can hear a guitar over there. Bonnie wants a rematch!',
+          color: '#4ee2c0',
+          portraitKind: 'hero',
+        },
+      },
+      {
+        id: 'carnival-4',
+        kind: 'foxy',
+        name: 'Foxy',
+        roomName: 'Pirate Ship Ride',
+        objectiveHint: 'Trip the ride switch in the north west!',
+        triggerX: -18,
+        triggerZ: -12,
+        spawnX: -24,
+        spawnZ: -19,
+        switchX: -12,
+        switchZ: -6,
+        doorX: -15.5,
+        doorZ: -10,
+        doorRotY: Math.PI / 2,
+        hp: 500,
+        speed: 5.0,
+        damageScale: 1.2,
+        isMiniBoss: true,
+        accentColor: '#ef4444',
+        entrance: 'All aboard me pirate ride, matey! There be no way off!',
+        approachBeat: {
+          speaker: 'Foxy',
+          text: 'Ye found the carnival, did ye? Come and ride with ol’ Foxy!',
+          color: '#ef4444',
+          portraitKind: 'foxy',
+        },
+      },
+      {
+        id: 'carnival-5',
+        kind: 'mommy',
+        name: 'Ringmaster Mommy',
+        roomName: 'The Big Top',
+        objectiveHint: 'ACT 4 BOSS: Open the Big Top and face the Ringmaster!',
+        triggerX: 0,
+        triggerZ: -23,
+        spawnX: 0,
+        spawnZ: -29,
+        switchX: 0,
+        switchZ: -17.5,
+        doorX: 0,
+        doorZ: -20.5,
+        doorRotY: 0,
+        hp: 1050,
+        speed: 4.5,
+        damageScale: 1.42,
+        isFinalBoss: true,
+        accentColor: '#ec4899',
+        entrance: 'Ladies and gentlemen! Tonight, Mommy makes a hero disappear!',
+        approachBeat: {
+          speaker: 'Ringmaster Mommy',
+          text: 'The star of the show has arrived! Come into my tent, little hero!',
+          color: '#ec4899',
+          portraitKind: 'mommy',
+        },
+      },
+    ],
+  },
+
+  downtown: {
+    id: 'downtown',
+    chapterNumber: 5,
+    title: 'Cityblox Downtown',
+    venueName: 'Cityblox Downtown',
+    subtitle: 'The villains have reached the city. Fight through the rain, street by street, and stop The Prototype for the last time.',
+    finalBossName: 'The Prototype Reborn',
+    accentColor: '#38bdf8',
+    badgeColor: '#ef4444',
+    lightingPreset: 'horror',
+    skyHex: 0x0a0e18,
+    fogDensity: 0.0115,
+    playerStartX: 0,
+    playerStartZ: 25,
+    outro: {
+      text: 'The lights are back on, and the whole city is safe! We did it!',
+      banner: 'THE CITY IS SAFE! CAMPAIGN COMPLETE!',
+    },
+    encounters: [
+      {
+        id: 'downtown-1',
+        kind: 'boxy',
+        name: 'Boxy Boo',
+        roomName: 'Crossroads',
+        objectiveHint: 'Get to the crossroads! Something is loose in the city!',
+        triggerX: 0,
+        triggerZ: 14,
+        spawnX: 0,
+        spawnZ: 6,
+        hp: 450,
+        speed: 4.9,
+        damageScale: 1.16,
+        accentColor: '#ef4444',
+        entrance: 'Surprise! I popped all the way downtown!',
+        approachBeat: {
+          speaker: 'Ahmed',
+          text: 'They followed the cable home. This is my city, and I’m not letting them have it!',
+          color: '#4ee2c0',
+          portraitKind: 'hero',
+        },
+      },
+      {
+        id: 'downtown-2',
+        kind: 'kissy',
+        name: 'Kissy Missy',
+        roomName: 'Arcade Street',
+        objectiveHint: 'Hit the west switch to clear Arcade Street!',
+        triggerX: -19,
+        triggerZ: 12,
+        spawnX: -25,
+        spawnZ: 6,
+        switchX: -12.5,
+        switchZ: 13.5,
+        doorX: -15.5,
+        doorZ: 12,
+        doorRotY: Math.PI / 2,
+        hp: 500,
+        speed: 4.6,
+        damageScale: 1.18,
+        isMiniBoss: true,
+        accentColor: '#f472b6',
+        entrance: 'I can’t stop myself, the signal is too strong! You have to snap me out of it!',
+        approachBeat: {
+          speaker: 'Kissy Missy',
+          text: 'Something is controlling me! Please, hurry!',
+          color: '#f472b6',
+          portraitKind: 'kissy',
+        },
+      },
+      {
+        id: 'downtown-3',
+        kind: 'huggy',
+        name: 'Huggy Wuggy',
+        roomName: 'East Avenue',
+        objectiveHint: 'Flip the East Avenue breaker!',
+        triggerX: 19,
+        triggerZ: 10,
+        spawnX: 25,
+        spawnZ: 3,
+        switchX: 12.5,
+        switchZ: 11,
+        doorX: 15.5,
+        doorZ: 10,
+        doorRotY: Math.PI / 2,
+        hp: 580,
+        speed: 4.4,
+        damageScale: 1.24,
+        isMiniBoss: true,
+        accentColor: '#3b82f6',
+        entrance: 'This whole city is my toy box now! Come and get squeezed!',
+        approachBeat: {
+          speaker: 'Ahmed',
+          text: 'Those cars are bouncing. That can only be Huggy!',
+          color: '#4ee2c0',
+          portraitKind: 'hero',
+        },
+      },
+      {
+        id: 'downtown-4',
+        kind: 'freddy',
+        name: 'Freddy Fazbear',
+        roomName: 'Diner Corner',
+        objectiveHint: 'Trip the diner fuse in the north west!',
+        triggerX: -18,
+        triggerZ: -12,
+        spawnX: -24,
+        spawnZ: -19,
+        switchX: -12,
+        switchZ: -6,
+        doorX: -15.5,
+        doorZ: -10,
+        doorRotY: Math.PI / 2,
+        hp: 640,
+        speed: 4.3,
+        damageScale: 1.28,
+        isMiniBoss: true,
+        accentColor: '#f59e0b',
+        entrance: 'The whole city is my stage tonight! Shall we begin?',
+        approachBeat: {
+          speaker: 'Freddy Fazbear',
+          text: 'Every light in the city, pointed at me. It is showtime!',
+          color: '#f59e0b',
+          portraitKind: 'freddy',
+        },
+      },
+      {
+        id: 'downtown-5',
+        kind: 'prototype',
+        name: 'The Prototype Reborn',
+        roomName: 'Cityblox Plaza',
+        objectiveHint: 'FINAL BOSS: Break into the plaza and end this!',
+        triggerX: 0,
+        triggerZ: -23,
+        spawnX: 0,
+        spawnZ: -29,
+        switchX: 0,
+        switchZ: -17.5,
+        doorX: 0,
+        doorZ: -20.5,
+        doorRotY: 0,
+        hp: 1300,
+        speed: 4.7,
+        damageScale: 1.5,
+        isFinalBoss: true,
+        accentColor: '#ef4444',
+        entrance: 'You took me apart. The city put me back together. Now I am everywhere!',
+        approachBeat: {
+          speaker: 'The Prototype Reborn',
+          text: 'Did you really think one laboratory could hold me?',
+          color: '#ef4444',
+          portraitKind: 'prototype',
         },
       },
     ],
@@ -800,6 +1129,9 @@ export interface HudSnapshot {
   dashCooldownRatio: number;
   heavyCooldownRatio: number;
   bosses: BossHudInfo[];
+  bag: Record<PowerupType, number>;
+  /** Slot a controller will use next */
+  bagCursor: number;
   activePowerup: PowerupType | null;
   powerupRemaining: number;
   powerupRatio: number;

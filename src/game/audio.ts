@@ -158,6 +158,14 @@ class SynthAudioEngine {
     }
   }
 
+  /** Lowers effects and ambience under a spoken line. */
+  public setDucked(ducked: boolean): void {
+    if (!this.ctx || !this.sfxGain || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    this.sfxGain.gain.setTargetAtTime(ducked ? 0.5 : 0.88, now, ducked ? 0.05 : 0.25);
+    this.ambienceGain.gain.setTargetAtTime(ducked ? 0.2 : 0.45, now, ducked ? 0.05 : 0.25);
+  }
+
   public toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;

@@ -1,7 +1,8 @@
 /**
  * Offline Character Voice Acting & Context-Reactive Dialogue Engine.
  * Gives every Poppy Playtime and Five Nights at Freddy's character:
- * 1. A distinct character voice profile (matched Web Speech API voice + pitch + cadence)
+ * 1. A recorded voice (public/assets/voices, made by scripts/make-voices.ts), so every device
+ *    plays the same performance. Browser speech is only the fallback for a missing clip.
  * 2. A custom Web Audio signature sound cue (Freddy's Toreador chime, Springtrap's metallic
  *    springlock creak, The Prototype's glitching mechanical mimicry, CatNap's gas hiss,
  *    Boxy's crank music box, Bonnie's electric guitar riff, Foxy's pirate horn, etc.)
@@ -9,6 +10,7 @@
  *    entering their room, equipping specific powerups, dodging, heavy hits, half-HP enrage, and defeat!
  */
 
+import { synthAudio } from './audio';
 import { CampaignEnemyKind, PowerupType } from './types';
 
 export type VoiceTrigger =
@@ -68,7 +70,7 @@ interface CharacterDialogueBank {
   powerup: Record<PowerupType, string>;
 }
 
-const DIALOGUE_BANKS: Record<CampaignEnemyKind, CharacterDialogueBank> = {
+export const DIALOGUE_BANKS: Record<CampaignEnemyKind, CharacterDialogueBank> = {
   // =========================================================================
   // FIVE NIGHTS AT FREDDY'S — FREDDY FAZBEAR'S FAMILY DINER
   // =========================================================================
@@ -508,6 +510,16 @@ const DIALOGUE_BANKS: Record<CampaignEnemyKind, CharacterDialogueBank> = {
   },
 };
 
+/** Address of a line's recording. It follows the wording, so an edited line needs a new recording. */
+export function voiceClipUrl(kind: CampaignEnemyKind, text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return `/assets/voices/${kind}/${(hash >>> 0).toString(16).padStart(8, '0')}.mp3`;
+}
+
+/** Seconds the sound cue gets to itself before the words begin. */
+const CUE_LEAD = 0.28;
+
 class CharacterVoiceEngine {
   private ctx: AudioContext | null = null;
   private voicesLoaded = false;
@@ -598,63 +610,116 @@ class CharacterVoiceEngine {
                 : trigger === 'defeated'
                   ? bank.defeated
                   : bank.taunt;
-    return list[Math.floor(Math.random() * list.length)] || '';
+    // Never the same line twice in a row
+    const fresh = list.length > 1 ? list.filter((line) => line !== this.lastLine) : list;
+    this.lastLine = fresh[Math.floor(Math.random() * fresh.length)] || '';
+    return this.lastLine;
   }
 
+  private lastLine = '';
   private activeSpeakerId: number | null = null;
   private isSpeaking = false;
+  private clips = new Map<string, Promise<AudioBuffer | null>>();
+  private playing: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+  /** Rises with every line and every stop, so a clip that loads late is dropped. */
+  private turn = 0;
 
+  private loadClip(url: string): Promise<AudioBuffer | null> {
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return Promise.resolve(null);
+    let clip = this.clips.get(url);
+    if (!clip) {
+      clip = fetch(url)
+        .then((res) => {
+          // The host answers unknown paths with the app page, so the type is checked as well
+          if (!res.ok || !res.headers.get('content-type')?.startsWith('audio/')) throw new Error(`No clip at ${url}`);
+          return res.arrayBuffer();
+        })
+        .then((data) => ctx.decodeAudioData(data))
+        .catch(() => {
+          this.clips.delete(url); // try again next time
+          return null;
+        });
+      this.clips.set(url, clip);
+    }
+    return clip;
+  }
+
+  /** Loads a character's lines ahead of the fight, and lets go of everyone else's. */
+  public prepare(kind: CampaignEnemyKind, entrance?: string): void {
+    const bank = DIALOGUE_BANKS[kind];
+    const spoken = [entrance ? [entrance] : bank.encounter, bank.hitPlayer, bank.playerDodge, bank.heavyHit, bank.halfHp, Object.values(bank.powerup)];
+    const urls = new Set(spoken.flat().map((line) => voiceClipUrl(kind, line)));
+    for (const url of this.clips.keys()) if (!urls.has(url)) this.clips.delete(url);
+    urls.forEach((url) => void this.loadClip(url));
+  }
+
+  /** Whether a line may start now. Ordinary remarks never cut off a line in progress. */
+  public canSpeak(priority: boolean): boolean {
+    return priority || (!this.isSpeaking && performance.now() - this.lastVoiceTime >= 3400);
+  }
+
+  /** Speaks a line; `onStart` receives its length in seconds once the recording is ready. */
   public speakCharacter(
     kind: CampaignEnemyKind,
     text: string,
     muted: boolean,
     priority = false,
     speakerId?: number,
+    onStart?: (seconds: number) => void,
   ): void {
     if (muted || !text || typeof window === 'undefined') return;
     if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.canSpeak(priority)) return;
 
-    const nowMs = performance.now();
-    const minGap = priority ? 1200 : 3400;
-    if (!priority && nowMs - this.lastVoiceTime < minGap) return;
-    if (!priority && this.isSpeaking) return;
-
-    this.lastVoiceTime = nowMs;
+    this.stop();
+    const turn = this.turn;
+    this.lastVoiceTime = performance.now();
     this.activeSpeakerId = speakerId ?? null;
+    this.isSpeaking = true;
+    this.playCharacterSignatureCue(VOICE_PROFILES[kind].signature);
 
-    const profile = VOICE_PROFILES[kind];
-    if (profile) {
-      this.playCharacterSignatureCue(profile.signature);
-    }
-
-    if (!('speechSynthesis' in window)) return;
-    try {
-      const synth = window.speechSynthesis;
-      // Always cancel any prior or queued utterance so speech NEVER stacks or loops!
-      synth.cancel();
-      this.isSpeaking = true;
-
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.volume = 0.85;
-      if (profile) {
-        utter.pitch = profile.pitch;
-        utter.rate = profile.rate;
-        const chosen = this.pickVoice(profile.voicePref);
-        if (chosen) utter.voice = chosen;
+    void this.loadClip(voiceClipUrl(kind, text)).then((buffer) => {
+      if (turn !== this.turn) return;
+      if (!buffer || !this.ctx) {
+        this.speakWithBrowserVoice(kind, text, turn);
+        return;
       }
-      utter.onend = () => {
-        this.isSpeaking = false;
-        this.activeSpeakerId = null;
-      };
-      utter.onerror = () => {
-        this.isSpeaking = false;
-        this.activeSpeakerId = null;
-      };
-      synth.speak(utter);
-    } catch {
-      this.isSpeaking = false;
-      this.activeSpeakerId = null;
+      const source = this.ctx.createBufferSource();
+      const gain = this.ctx.createGain();
+      source.buffer = buffer;
+      source.connect(gain).connect(this.ctx.destination);
+      source.onended = () => this.finish(turn);
+      source.start(this.ctx.currentTime + CUE_LEAD);
+      this.playing = { source, gain };
+      synthAudio.setDucked(true);
+      onStart?.(buffer.duration + CUE_LEAD);
+    });
+  }
+
+  private finish(turn: number): void {
+    if (turn !== this.turn) return;
+    this.isSpeaking = false;
+    this.activeSpeakerId = null;
+    this.playing = null;
+    synthAudio.setDucked(false);
+  }
+
+  private speakWithBrowserVoice(kind: CampaignEnemyKind, text: string, turn: number): void {
+    if (!('speechSynthesis' in window)) {
+      this.finish(turn);
+      return;
     }
+    const profile = VOICE_PROFILES[kind];
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.volume = 0.85;
+    // Extreme pitches are what make browser voices sound broken
+    utter.pitch = Math.min(1.25, Math.max(0.75, profile.pitch));
+    utter.rate = profile.rate;
+    const chosen = this.pickVoice(profile.voicePref);
+    if (chosen) utter.voice = chosen;
+    utter.onend = utter.onerror = () => this.finish(turn);
+    window.speechSynthesis.speak(utter);
   }
 
   public stopIfSpeaker(speakerId: number): void {
@@ -664,14 +729,18 @@ class CharacterVoiceEngine {
   }
 
   public stop(): void {
+    this.turn++;
     this.isSpeaking = false;
     this.activeSpeakerId = null;
+    if (this.playing && this.ctx) {
+      // A short fade avoids a click
+      this.playing.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      this.playing.source.stop(this.ctx.currentTime + 0.12);
+    }
+    this.playing = null;
+    synthAudio.setDucked(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
+      window.speechSynthesis.cancel();
     }
   }
 

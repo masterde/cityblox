@@ -5,7 +5,10 @@ import {
   HudSnapshot,
   KID_PORTRAIT_URL,
   POWERUP_CATALOG,
+  PowerupType,
 } from '../game/types';
+import { PadLabels } from '../game/gamepad';
+import { HeroBag } from './HeroBag';
 import { PowerupIcon } from './PowerupIcons';
 import { RobloxTouchControls } from './RobloxTouchControls';
 
@@ -14,26 +17,33 @@ interface GameHudProps {
   hero: HeroCustomization;
   muted: boolean;
   showTouchControls: boolean;
+  /** Button names of the controller in use, or null. */
+  pad: PadLabels | null;
   onToggleTouchControls: () => void;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenWorkshop: () => void;
   onAnalogMove: (x: number, y: number) => void;
   onTouchAction: (action: 'light' | 'heavy' | 'dash' | 'nova') => void;
+  onUsePowerup: (type: PowerupType) => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   hero,
   muted,
-  showTouchControls,
+  showTouchControls: touchControlsOn,
+  pad,
   onToggleTouchControls,
   onToggleMute,
   onPause,
   onOpenWorkshop,
   onAnalogMove,
   onTouchAction,
+  onUsePowerup,
 }) => {
+  // Thumb buttons only get in the way of someone holding a controller
+  const showTouchControls = touchControlsOn && !pad;
   const [imgError, setImgError] = useState(false);
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const novaReady = hud.overdrive >= 100;
@@ -106,9 +116,9 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Top Perimeter HUD Row — Zero Center Screen Occlusion! */}
-      <div className="relative z-10 flex items-start justify-between gap-2.5">
+      <div className="relative z-10 flex flex-wrap items-start justify-between gap-2.5 sm:flex-nowrap">
         {/* Top-Left Column: Semi-Transparent Hero Portrait + Health + Active Powerup Card */}
-        <div className="flex flex-col gap-2 w-56 sm:w-68">
+        <div className="flex flex-col gap-2 w-40 sm:w-68">
           <div className="flex items-center gap-2.5 rounded-xl border border-white/22 bg-[#0b0f1c]/52 px-3 py-2">
             <div className="h-10 w-10 overflow-hidden rounded-full border-2 border-[#ffc857]/85 bg-[#1e2438]/75 shrink-0">
               {!imgError ? (
@@ -167,7 +177,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
               <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
                 <span className={novaReady ? 'font-bold text-[#ffc857]' : 'text-[#e2e8f0]'}>
-                  {novaReady ? 'Nova Ready (Q)' : 'Nova'}
+                  {novaReady ? `Nova Ready (${pad ? pad.east : 'Q'})` : 'Nova'}
                 </span>
                 <span className="font-mono-num text-white">{hud.overdrive}%</span>
               </div>
@@ -233,7 +243,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <div className="font-display text-xs font-bold text-white leading-tight">
                     Hero Workshop
                   </div>
-                  <div className="text-[10px] text-[#cbd5e1]">Spend Spark Coins (U)</div>
+                  <div className="text-[10px] text-[#cbd5e1]">Spend Spark Coins ({pad ? pad.back : 'U'})</div>
                 </div>
               </div>
               <span className="font-mono-num text-xs font-extrabold text-[#ffc857]">
@@ -244,7 +254,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
 
         {/* Top-Center: Semi-Transparent Campaign Venue, Live Chase Progress & Non-Blocking Story Beat */}
-        <div className="flex flex-col items-center gap-1.5 max-w-[400px]">
+        <div className="flex flex-col items-center gap-1.5 max-sm:order-last max-sm:w-full sm:max-w-[400px]">
           <div
             className={`rounded-xl border px-3.5 py-1.5 text-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
               isFinalBossActive
@@ -365,7 +375,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               onClick={onToggleTouchControls}
               title={showTouchControls ? 'Hide iPad Touch Controls' : 'Show iPad Touch Controls'}
               aria-label="Toggle touch controls"
-              className={`pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+              className={`pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-colors cursor-pointer max-sm:hidden ${
                 showTouchControls
                   ? 'border-[#4ee2c0]/60 bg-[#14232d]/95 text-[#4ee2c0]'
                   : 'border-white/14 bg-[#101321]/92 text-[#94a3b8]'
@@ -479,14 +489,13 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Bottom-Center Semi-Transparent Opponent / Final Boss Health Dock (See Right Behind It!) */}
-      {hud.bosses.length > 0 && (
-        <div
-          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 ${
-            showTouchControls
-              ? 'bottom-3 max-w-[min(460px,calc(100vw-370px))]'
-              : 'bottom-11 max-w-[min(600px,90vw)]'
-          }`}
-        >
+      <div
+        className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-3 ${
+          showTouchControls ? 'bottom-[212px] lg:bottom-5' : 'bottom-12'
+        }`}
+      >
+        {hud.bosses.length > 0 && (
+          <div className="flex max-w-[min(460px,90vw)] flex-wrap items-center justify-center gap-2">
           {hud.bosses.map((boss) => (
             <div
               key={boss.id}
@@ -532,8 +541,10 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
           ))}
-        </div>
-      )}
+          </div>
+        )}
+        <HeroBag bag={hud.bag} activePowerup={hud.activePowerup} cursor={pad ? hud.bagCursor : null} onUse={onUsePowerup} />
+      </div>
 
       {/* Roblox-Style iPad Controls OR Compact Desktop Bar */}
       {showTouchControls ? (
@@ -547,8 +558,10 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       ) : (
         <div className="relative z-10 flex justify-center">
-          <div className="rounded-lg border border-white/12 bg-[#101321]/90 px-4 py-1 text-[11px] text-[#94a3b8]">
-            WASD Move · Step on Switches to Open Blast Doors · J Strike · K Smash · Space Dash · Q Nova · U Workshop
+          <div className="rounded-lg border border-white/12 bg-[#101321]/90 px-4 py-1 text-[11px] text-[#cbd5e1]">
+            {pad
+              ? `Stick Move · ${pad.west} Strike · ${pad.north} Smash · ${pad.south} Dash · ${pad.east} Nova · ${pad.shoulders} Pick Power · ${pad.trigger} Use · ${pad.back} Workshop · ${pad.start} Pause`
+              : 'WASD Move · Step on Switches to Open Blast Doors · J Strike · K Smash · Space Dash · Q Nova · 1–5 Bag · U Workshop'}
           </div>
         </div>
       )}
