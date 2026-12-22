@@ -12,16 +12,9 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: [
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'assets/aistudio/Ahmed_Photo_White_Background_d581f19c.png',
-          'assets/aistudio/MonsterHuggyWuggymain_abb6f920.webp',
-          'assets/aistudio/Kissy_Missy_f2b9aa3a.webp',
-        ],
+        // globPatterns below already covers these; listing a file twice stops the offline install
+        includeAssets: [],
+        includeManifestIcons: false,
         manifest: {
           id: '/',
           name: 'Cityblox Battleground',
