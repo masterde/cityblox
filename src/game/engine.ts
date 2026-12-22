@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { synthAudio } from './audio';
+import { ComicLook } from './comicLook';
+import { createLobbySet, LobbySet } from './lobbySet';
+import { RealisticLook } from './realisticLook';
+import { createRealisticBoxy } from './realisticBoxy';
+import { createRealisticLobby } from './realisticLobby';
+import { getLookMode, SceneLook } from './sceneLook';
 import { createHeroRig, HeroRig } from './models';
 import { createEnemyRig, EnemyKind, EnemyRig } from './monsters';
 import { createProceduralTextureSet, ProceduralTextureSet } from './textures';
@@ -23,12 +29,16 @@ import {
   KID_PORTRAIT_URL,
   MinimapBlip,
   MonsterSpeechBubble,
+  BAG_STACK_LIMIT,
+  createEmptyBag,
   POWERUP_CATALOG,
+  POWERUP_ORDER,
   PowerupType,
   StoryBeatInfo,
   UPGRADE_CATALOG,
   UpgradeId,
 } from './types';
+import { PadReader, rumble } from './gamepad';
 import { characterVoices, VoiceTrigger } from './voices';
 import { CampaignWorldDecor, createCampaignWorld, createPowerupMesh } from './world';
 
@@ -83,6 +93,12 @@ interface EnemyEntity {
   telegraphRadius: number;
   telegraphType: 'cone' | 'circle' | 'line';
   perfectDodgeAwarded: boolean;
+  /** Seconds before a heavy hit can break this villain's stance again. */
+  guardTimer: number;
+  /** Seconds spent pushing against props without getting anywhere; negative while walking through them. */
+  blockedTime: number;
+  /** Attacks still to come in the current string. */
+  followUps: number;
   hpBarBg: THREE.Mesh;
   hpBarFill: THREE.Mesh;
 }
@@ -197,6 +213,28 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+/** Field of view of the realistic look's camera, in degrees. */
+const LENS_FOV = 28;
+
+/** Tall paned windows, used to shape a spotlight. */
+function createWindowPattern(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, 512, 512);
+  c.filter = 'blur(3px)';
+  c.fillStyle = '#fff';
+  for (let w = 0; w < 3; w++) {
+    for (let col = 0; col < 2; col++) {
+      for (let row = 0; row < 4; row++) c.fillRect(62 + w * 138 + col * 52, 92 + row * 84, 44, 74);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class SkylineSparkEngine {
   private container: HTMLElement;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -208,12 +246,21 @@ export class SkylineSparkEngine {
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
-  private camera: THREE.OrthographicCamera;
+  private camera: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+  private focusDistance = 30;
   private textures: ProceduralTextureSet;
   private world: CampaignWorldDecor;
   private hero: HeroRig;
   private heroConfig: HeroCustomization;
   private envTexture: THREE.Texture | null = null;
+
+  // Prototype looks (null with ?look=classic)
+  private lookMode = getLookMode();
+  private look: SceneLook | null = null;
+  private lobbySet: LobbySet | null = null;
+  private lobbySpot: THREE.SpotLight | null = null;
+  private windowSpot: THREE.SpotLight | null = null;
+  private windowPattern: THREE.Texture | null = null;
 
   // Reusable combat FX meshes
   private slashArcMesh: THREE.Mesh;
@@ -297,6 +344,13 @@ export class SkylineSparkEngine {
   private playerSquash = 0;
   private walkCycle = 0;
 
+  private bag = createEmptyBag();
+  /** Bag slot a controller has picked. */
+  private bagCursor = 0;
+  private pad = new PadReader();
+  private padPhase: GamePhase = 'title';
+  private padSteering = false;
+  private bagFullNoticeAt = 0;
   private activePowerup: PowerupType | null = null;
   private powerupTimer = 0;
   private powerupMaxDuration = 16;
@@ -387,7 +441,8 @@ export class SkylineSparkEngine {
     }
 
     const aspect = (container.clientWidth || 1) / Math.max(container.clientHeight || 1, 1);
-    this.camera = new THREE.OrthographicCamera(
+    if (this.isSoftwareGl) this.lookMode = 'classic';
+    this.camera = this.lookMode === 'realistic' ? new THREE.PerspectiveCamera(LENS_FOV, aspect, 1, 160) : new THREE.OrthographicCamera(
       (-this.camFrustum * aspect) / 2,
       (this.camFrustum * aspect) / 2,
       this.camFrustum / 2,
@@ -428,6 +483,8 @@ export class SkylineSparkEngine {
 
     this.world = createCampaignWorld(this.textures, WORLD_HALF_SIZE);
     this.scene.add(this.world.group);
+    if (this.lookMode === 'comic') this.setupComicLook();
+    if (this.lookMode === 'realistic') this.setupRealisticLook();
     this.applyCampaignVisuals(this.campaignId);
 
     this.hero = createHeroRig(this.heroConfig, this.textures);
@@ -582,6 +639,12 @@ export class SkylineSparkEngine {
       });
     }
 
+    if (this.look) {
+      this.look.apply(this.scene);
+      this.look.glow(partMat, 2.6);
+      this.look.glow(this.slashArcMat, 2.4);
+      this.shockwaves.forEach((w) => this.look?.glow(w.mat, 1.7));
+    }
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -600,9 +663,7 @@ export class SkylineSparkEngine {
       if (camps) {
         const parsed = JSON.parse(camps);
         if (Array.isArray(parsed)) {
-          this.completedCampaigns = parsed.filter(
-            (c): c is CampaignId => c === 'poppy' || c === 'fnaf',
-          );
+          this.completedCampaigns = CAMPAIGN_CHAPTER_ORDER.filter((c) => parsed.includes(c));
         }
       }
     } catch {
@@ -642,6 +703,125 @@ export class SkylineSparkEngine {
       : null;
   }
 
+  private setupComicLook(): void {
+    this.look = new ComicLook(this.renderer, this.scene, this.camera as THREE.OrthographicCamera);
+    this.look.setSize(
+      this.container.clientWidth || window.innerWidth,
+      this.container.clientHeight || window.innerHeight,
+    );
+
+    this.lobbySet = createLobbySet();
+    this.scene.add(this.lobbySet.group);
+
+    // One hard-edged lamp over the lobby, from screen-left so shadows fall across the floor
+    this.lobbySpot = new THREE.SpotLight(0xffd6a0, 3000, 60, 0.4, 0.1, 2);
+    this.lobbySpot.position.set(-9, 21, 21);
+    this.lobbySpot.target.position.set(0, 0, 13);
+    this.lobbySpot.castShadow = true;
+    this.lobbySpot.shadow.mapSize.set(2048, 2048);
+    this.lobbySpot.shadow.camera.near = 8;
+    this.lobbySpot.shadow.bias = -0.0004;
+    this.lobbySpot.shadow.normalBias = 0.03;
+    this.scene.add(this.lobbySpot, this.lobbySpot.target);
+
+    // The factory floor and baked light pools were tuned for flat front light
+    this.world.group.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (mat?.map === this.textures.factoryLobbyTileAlbedo) mat.color.setHex(0x9a8fc4);
+      if (mat?.map === this.textures.factoryConcreteAlbedo) mat.color.setHex(0x8f93c8);
+      if (mat?.map === this.textures.lightPoolTexture) mat.opacity *= 0.3;
+      if (mat?.color?.getHex() === 0xeab308) mat.color.setHex(0x54406a);
+      const geo = (o as THREE.Mesh).geometry as THREE.CylinderGeometry | undefined;
+      if (geo?.type === 'CylinderGeometry' && geo.parameters.radiusTop === 0.18) o.scale.set(0.5, 1, 0.5);
+    });
+  }
+
+  private setupRealisticLook(): void {
+    const look = new RealisticLook(this.renderer, this.scene, this.camera as THREE.PerspectiveCamera);
+    this.look = look;
+    look.setSize(
+      this.container.clientWidth || window.innerWidth,
+      this.container.clientHeight || window.innerHeight,
+    );
+    this.scene.environment = look.environment;
+
+    const lobby = createRealisticLobby();
+    this.lobbySet = lobby;
+    this.scene.add(lobby.group);
+    look.addMirrorFloor(lobby.floor);
+    this.world.wetFloors.forEach((floor) => look.addMirrorFloor(floor));
+
+    const spot = (color: number, power: number, angle: number, softness: number): THREE.SpotLight => {
+      const light = new THREE.SpotLight(color, power, 70, angle, softness, 2);
+      light.castShadow = true;
+      light.shadow.mapSize.set(2048, 2048);
+      light.shadow.camera.near = 6;
+      light.shadow.bias = -0.0003;
+      light.shadow.normalBias = 0.03;
+      this.scene.add(light, light.target);
+      return light;
+    };
+    // A warm ceiling lamp, and moonlight falling through tall windows on the left
+    this.lobbySpot = spot(0xffcf98, 4200, 0.56, 0.7);
+    this.lobbySpot.position.set(-4, 19, 9);
+    this.lobbySpot.target.position.set(0.5, 0, 12.5);
+    this.lobbySpot.shadow.radius = 7;
+    this.windowPattern = createWindowPattern();
+    this.windowSpot = spot(0x8fb6ff, 5200, 0.42, 0.2);
+    this.windowSpot.position.set(-22, 17, 22);
+    this.windowSpot.target.position.set(1, 0, 12);
+    this.windowSpot.shadow.radius = 3;
+    this.windowSpot.map = this.windowPattern;
+
+    this.world.group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const mat = mesh.material as THREE.MeshStandardMaterial | undefined;
+      if (!mat) return;
+      if (mat.map === this.textures.lightPoolTexture) mat.opacity *= 0.12;
+      if (mat.map === this.textures.factoryLobbyTileAlbedo) mesh.visible = false; // replaced by the waxed floor
+      if (mat.color?.getHex() === 0xeab308) mat.color.setHex(0x7a5a1c);
+      if (mat.map === this.textures.factoryConcreteAlbedo) {
+        mat.color.setHex(0x8a8580);
+        look.addMirrorFloor(mesh);
+      }
+      // The wayfinding cable becomes a thin rope light
+      const geo = mesh.geometry as THREE.CylinderGeometry | undefined;
+      if (geo?.type === 'CylinderGeometry' && geo.parameters.radiusTop === 0.18) {
+        mesh.scale.set(0.3, 1, 0.3);
+        mat.emissiveIntensity = 1.4;
+      }
+    });
+  }
+
+  private applyRealisticFactoryLighting(): void {
+    this.scene.environmentIntensity = 0.3;
+    this.hemiLight.color.setHex(0x9fb0c8);
+    this.hemiLight.groundColor.setHex(0x2a1d14);
+    this.hemiLight.intensity = 0.22;
+    this.keyLight.color.setHex(0xa9bedd);
+    this.keyLight.intensity = 0.35;
+    this.keyLight.shadow.radius = 5;
+    this.rimLight.color.setHex(0xa8c6ff);
+    this.rimLight.intensity = 1.6;
+    this.renderer.toneMappingExposure = 1.45;
+    (this.scene.background as THREE.Color).setHex(0x07080a);
+    this.fog.color.setHex(0x07080a);
+  }
+
+  private applyComicFactoryLighting(): void {
+    this.scene.environmentIntensity = 0.12;
+    this.hemiLight.color.setHex(0x6a6cf0);
+    this.hemiLight.groundColor.setHex(0x2a1040);
+    this.hemiLight.intensity = 1.15;
+    this.keyLight.color.setHex(0x9fa8ff);
+    this.keyLight.intensity = 1.0;
+    this.rimLight.color.setHex(0x58c8ff);
+    this.rimLight.intensity = 1.5;
+    this.renderer.toneMappingExposure = 1.1;
+    (this.scene.background as THREE.Color).setHex(0x0a0716);
+    this.fog.color.setHex(0x0a0716);
+  }
+
   private applyCampaignVisuals(id: CampaignId): void {
     this.campaignId = id;
     const camp = CAMPAIGN_CATALOG[id];
@@ -673,6 +853,28 @@ export class SkylineSparkEngine {
       this.rimLight.color.setHex(0x06b6d4);
       this.rimLight.intensity = 0.85;
       this.renderer.toneMappingExposure = 1.16;
+    } else if (id === 'carnival') {
+      // Midnight Carnival — moonlight against warm festoon bulbs
+      this.scene.environmentIntensity = 0.34;
+      this.hemiLight.color.setHex(0x8fa6d8);
+      this.hemiLight.groundColor.setHex(0x2a1a12);
+      this.hemiLight.intensity = 0.55;
+      this.keyLight.color.setHex(0xb8c8ff);
+      this.keyLight.intensity = 1.3;
+      this.rimLight.color.setHex(0xff9a5c);
+      this.rimLight.intensity = 1.1;
+      this.renderer.toneMappingExposure = 1.6;
+    } else if (id === 'downtown') {
+      // Cityblox Downtown — cold rain and neon
+      this.scene.environmentIntensity = 0.36;
+      this.hemiLight.color.setHex(0x86a4d8);
+      this.hemiLight.groundColor.setHex(0x1c1a20);
+      this.hemiLight.intensity = 0.58;
+      this.keyLight.color.setHex(0xaec6f4);
+      this.keyLight.intensity = 1.25;
+      this.rimLight.color.setHex(0xff7a5a);
+      this.rimLight.intensity = 1.0;
+      this.renderer.toneMappingExposure = 1.6;
     } else {
       // Freddy Fazbear's Family Diner — warm pizzeria spotlight + cozy retro stage contrast
       this.scene.environmentIntensity = 0.46;
@@ -684,6 +886,14 @@ export class SkylineSparkEngine {
       this.rimLight.color.setHex(0x818cf8);
       this.rimLight.intensity = 0.68;
       this.renderer.toneMappingExposure = 1.14;
+    }
+
+    if (this.look) {
+      if (id === 'poppy' && this.lookMode === 'realistic') this.applyRealisticFactoryLighting();
+      if (id === 'poppy' && this.lookMode === 'comic') this.applyComicFactoryLighting();
+      if (this.lobbySpot) this.lobbySpot.visible = id === 'poppy';
+      if (this.windowSpot) this.windowSpot.visible = id === 'poppy';
+      this.rimLight.position.set(11, 3, -15);
     }
   }
 
@@ -697,6 +907,7 @@ export class SkylineSparkEngine {
   public updateHeroCustomization(config: HeroCustomization): void {
     this.heroConfig = { ...config };
     this.hero.applyCustomization(config);
+    this.look?.apply(this.hero.root);
     this.slashArcMat.color.set(config.energyColor);
     this.spawnParticles(this.px, 1.1, this.pz, 10, new THREE.Color(config.energyColor), 3.2);
   }
@@ -715,7 +926,15 @@ export class SkylineSparkEngine {
     this.startCampaign('poppy', false);
   }
 
-  public startCampaign(id?: CampaignId, keepProgress = false): void {
+  /** After a defeat: the same fight again, with upgrades, coins and the bag kept. */
+  public retryFight(): void {
+    if (this.phase !== 'gameover') return;
+    this.setActivePowerup(null);
+    this.startCampaign(this.campaignId, true, this.encounterIndex);
+  }
+
+  /** `retryFrom` starts the act at that fight, for another go after a defeat. */
+  public startCampaign(id?: CampaignId, keepProgress = false, retryFrom?: number): void {
     const targetId = id ?? this.campaignId;
     synthAudio.unlock();
     synthAudio.stopSpeech();
@@ -735,7 +954,7 @@ export class SkylineSparkEngine {
     this.callouts = [];
     this.speechBubbles = [];
 
-    this.encounterIndex = 0;
+    this.encounterIndex = retryFrom ?? 0;
     this.encounterStage = 'explore';
     this.chapterTransitionDelay = 0;
     this.nextChapterPending = null;
@@ -756,7 +975,8 @@ export class SkylineSparkEngine {
 
     if (!keepProgress) {
       this.score = 0;
-      this.coinBank = 0;
+      // Starting at a later act: coins for the upgrades the hero would have bought on the way
+      this.coinBank = (camp.chapterNumber - 1) * LATE_START_COINS;
       this.combo = 0;
       this.maxCombo = 0;
       this.comboTimer = 0;
@@ -772,8 +992,10 @@ export class SkylineSparkEngine {
     }
     this.rerollCost = 15;
 
-    this.px = camp.playerStartX;
-    this.pz = camp.playerStartZ;
+    // A retry begins where the fight before it ended
+    const lastFight = camp.encounters[this.encounterIndex - 1];
+    this.px = lastFight?.spawnX ?? camp.playerStartX;
+    this.pz = lastFight?.spawnZ ?? camp.playerStartZ;
     this.py = 0;
     this.pvx = 0;
     this.pvz = 0;
@@ -789,6 +1011,7 @@ export class SkylineSparkEngine {
     this.reactionVoiceCooldown = 0;
     if (!keepProgress) {
       this.setActivePowerup(null);
+      this.bag = createEmptyBag();
     }
 
     this.phase = 'playing';
@@ -799,10 +1022,12 @@ export class SkylineSparkEngine {
       this.setupTunnelRun();
     } else {
       // Place starter powerups right beside Ahmed for instant action
-      this.spawnPowerupPickup('lightsaber', this.px - 4.6, this.pz - 3.2);
-      this.spawnPowerupPickup('muscles', this.px + 4.6, this.pz - 3.2);
+      if (retryFrom === undefined) {
+        this.spawnPowerupPickup('lightsaber', this.px - 4.6, this.pz - 3.2);
+        this.spawnPowerupPickup('muscles', this.px + 4.6, this.pz - 3.2);
+      }
 
-      const first = camp.encounters[0];
+      const first = camp.encounters[this.encounterIndex];
       if (first) {
         this.setupNextRoomApproach(first);
         this.bannerText = `ACT ${camp.chapterNumber}: ${camp.venueName.toUpperCase()}`;
@@ -861,6 +1086,7 @@ export class SkylineSparkEngine {
   }
 
   private setupNextRoomApproach(enc: CampaignEncounterDef): void {
+    characterVoices.prepare(enc.kind, enc.entrance);
     this.currentRoomName = enc.roomName;
     this.world.setChaseBeam(false);
     this.activeChase = null;
@@ -1090,9 +1316,6 @@ export class SkylineSparkEngine {
     this.world.setChaseBeam(false);
     this.world.setObjectiveBeacon(0, 0, false);
     this.setActivePowerup(null);
-    if (this.campaignId === 'tunnel') {
-      this.applyCampaignVisuals('poppy');
-    }
     this.px = 0;
     this.pz = 14;
     this.py = 0;
@@ -1140,6 +1363,48 @@ export class SkylineSparkEngine {
     this.rerollCost += 10;
     synthAudio.playUiTick();
     this.rollShopOffers();
+    this.emitHud();
+  }
+
+  /**
+   * Controller: left stick moves, X strikes, Y smashes, A dashes, B is Nova; the shoulders pick a
+   * bag slot and the right trigger uses it. Menus read the controller themselves (useGamepad).
+   */
+  private readGamepad(): void {
+    const pad = this.pad.poll();
+    // The press that closed a menu must not also act in the game
+    const justChanged = this.padPhase !== this.phase;
+    this.padPhase = this.phase;
+    if (!pad || justChanged) return;
+
+    if (pad.pressed('start')) {
+      this.togglePause();
+      return;
+    }
+    if (this.phase !== 'playing') return;
+
+    const steering = pad.x !== 0 || pad.y !== 0;
+    if (steering || this.padSteering) this.setAnalogMove(pad.x, pad.y);
+    this.padSteering = steering;
+
+    if (pad.pressed('west')) this.triggerTouchAction('light');
+    if (pad.pressed('north')) this.triggerTouchAction('heavy');
+    if (pad.pressed('south')) this.triggerTouchAction('dash');
+    if (pad.pressed('east')) this.triggerTouchAction('nova');
+    if (pad.pressed('leftShoulder') || pad.pressed('left')) this.moveBagCursor(-1);
+    if (pad.pressed('rightShoulder') || pad.pressed('right')) this.moveBagCursor(1);
+    if (pad.pressed('rightTrigger') || pad.pressed('up')) this.useBagPowerup(POWERUP_ORDER[this.bagCursor]);
+    if (pad.pressed('back')) this.openWorkshop();
+  }
+
+  /** Steps to the next slot that holds something, or just the next slot when the bag is empty. */
+  private moveBagCursor(step: 1 | -1): void {
+    const count = POWERUP_ORDER.length;
+    const wrap = (i: number) => (i + count) % count;
+    let next = wrap(this.bagCursor + step);
+    for (let i = 0; i < count && this.bag[POWERUP_ORDER[next]] === 0; i++) next = wrap(next + step);
+    this.bagCursor = next;
+    synthAudio.playUiTick();
     this.emitHud();
   }
 
@@ -1214,12 +1479,45 @@ export class SkylineSparkEngine {
     }
   }
 
+  /** Puts a power-up in the bag; false (and it stays on the floor) when that slot is full. */
+  private storeInBag(type: PowerupType): boolean {
+    const def = POWERUP_CATALOG[type];
+    if (this.bag[type] >= BAG_STACK_LIMIT) {
+      if (this.elapsed >= this.bagFullNoticeAt) {
+        this.bagFullNoticeAt = this.elapsed + 2.5;
+        this.addCallout('Bag slot full', '#cbd5e1', this.px, 2.4, this.pz, 0.95);
+      }
+      return false;
+    }
+    // With nothing else to offer, the cursor goes to what was just found
+    if (this.bag[POWERUP_ORDER[this.bagCursor]] === 0) this.bagCursor = POWERUP_ORDER.indexOf(type);
+    this.bag[type] += 1;
+    synthAudio.playCoinPickup();
+    this.spawnParticles(this.px, 1.3, this.pz, 10, new THREE.Color(def.color), 4);
+    this.addCallout(`${def.label} in bag · ${POWERUP_ORDER.indexOf(type) + 1}`, def.color, this.px, 2.6, this.pz, 1);
+    return true;
+  }
+
+  /** Uses one power-up from the bag. It replaces whichever power is running. */
+  public useBagPowerup(type: PowerupType): void {
+    if (this.phase !== 'playing' || this.bag[type] === 0) return;
+    if (this.activePowerup === type) {
+      this.addCallout('Already active', '#cbd5e1', this.px, 2.4, this.pz, 0.95);
+      return;
+    }
+    synthAudio.unlock();
+    this.bag[type] -= 1;
+    this.setActivePowerup(type);
+    this.emitHud();
+  }
+
   private spawnPowerupPickup(type: PowerupType, x: number, z: number): void {
     const clampedX = Math.max(-WORLD_HALF_SIZE + 4.5, Math.min(WORLD_HALF_SIZE - 4.5, x));
     const clampedZ = Math.max(-WORLD_HALF_SIZE + 4.5, Math.min(WORLD_HALF_SIZE - 4.5, z));
     const mesh = createPowerupMesh(type, this.textures);
     mesh.position.set(clampedX, 0, clampedZ);
     this.scene.add(mesh);
+    this.look?.apply(mesh);
     this.pickups.push({
       id: this.nextEntityId++,
       type,
@@ -1268,7 +1566,7 @@ export class SkylineSparkEngine {
 
       const dist = Math.hypot(this.px - p.x, this.pz - p.z);
       if (dist < 1.75) {
-        this.setActivePowerup(p.type);
+        if (!this.storeInBag(p.type)) continue;
         this.scene.remove(p.mesh);
         this.pickups.splice(i, 1);
       }
@@ -1307,6 +1605,8 @@ export class SkylineSparkEngine {
     synthAudio.unlock();
 
     if (!this.heldKeys.has(code)) {
+      const slot = /^(?:Digit|Numpad)([1-5])$/.exec(code);
+      if (slot) this.useBagPowerup(POWERUP_ORDER[Number(slot[1]) - 1]);
       if (code === 'KeyJ' || code === 'KeyZ') this.lightBuffer = 0.16;
       if (code === 'KeyK' || code === 'KeyX') this.heavyBuffer = 0.16;
       if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') this.dashBuffer = 0.16;
@@ -1372,12 +1672,9 @@ export class SkylineSparkEngine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
     const aspect = w / h;
-    this.camera.left = (-this.camFrustum * aspect) / 2;
-    this.camera.right = (this.camFrustum * aspect) / 2;
-    this.camera.top = this.camFrustum / 2;
-    this.camera.bottom = -this.camFrustum / 2;
-    this.camera.updateProjectionMatrix();
+    this.applyProjection(aspect);
     this.renderer.setSize(w, h);
+    this.look?.setSize(w, h);
   };
 
   private handleContextLost = (e: Event) => {
@@ -1430,15 +1727,19 @@ export class SkylineSparkEngine {
     }
 
     // Character speaks their room-entry challenge now that they are present facing Ahmed!
-    this.triggerCharacterVoice(enemy, 'encounter', true);
+    this.triggerCharacterVoice(enemy, 'encounter', true, undefined, enc.entrance);
     this.emitHud();
   }
 
   private spawnCampaignOpponent(enc: CampaignEncounterDef): EnemyEntity {
     const kind: EnemyKind = enc.kind;
-    const rig = createEnemyRig(kind, this.textures);
+    const rig =
+      kind === 'boxy' && this.lookMode === 'realistic'
+        ? createRealisticBoxy(this.textures)
+        : createEnemyRig(kind, this.textures);
     rig.root.position.set(enc.spawnX, 0, enc.spawnZ);
     this.scene.add(rig.root);
+    this.look?.apply(rig.root);
 
     const teleConfig: Record<
       CampaignEnemyKind,
@@ -1505,6 +1806,9 @@ export class SkylineSparkEngine {
     this.spawnParticles(enc.spawnX, 1.4, enc.spawnZ, enc.isFinalBoss ? 34 : 18, new THREE.Color(enc.accentColor), 5.6);
     this.spawnShockwave(enc.spawnX, enc.spawnZ, 0.4, enc.isFinalBoss ? 6.5 : 3.8, new THREE.Color(enc.accentColor), 0.45);
 
+    const toughness = enc.isFinalBoss ? TOUGHNESS.boss : TOUGHNESS.villain;
+    // Later acts keep pace with a hero who has been buying upgrades
+    const maxHp = Math.round(enc.hp * toughness.hp * (1 + (this.getCampaignDef().chapterNumber - 1) * TOUGHNESS.hpPerAct));
     const newEnemy: EnemyEntity = {
       id: this.nextEntityId++,
       kind: enc.kind,
@@ -1514,15 +1818,15 @@ export class SkylineSparkEngine {
       isFinalBoss: !!enc.isFinalBoss,
       enraged: false,
       halfHpSpoken: false,
-      damageScale: enc.damageScale,
+      damageScale: enc.damageScale * toughness.damage,
       rig,
       x: enc.spawnX,
       z: enc.spawnZ,
       vx: 0,
       vz: 0,
       facing: Math.atan2(this.px - enc.spawnX, this.pz - enc.spawnZ),
-      hp: enc.hp,
-      maxHp: enc.hp,
+      hp: maxHp,
+      maxHp,
       radius: cfg.radius,
       speed: enc.speed,
       state: 'approach',
@@ -1537,6 +1841,9 @@ export class SkylineSparkEngine {
       telegraphRadius: cfg.teleR,
       telegraphType: cfg.teleType,
       perfectDodgeAwarded: false,
+      guardTimer: 0,
+      blockedTime: 0,
+      followUps: 0,
       hpBarBg,
       hpBarFill,
     };
@@ -1549,12 +1856,14 @@ export class SkylineSparkEngine {
     trigger: VoiceTrigger,
     priority = false,
     powerup?: PowerupType,
+    line?: string,
   ): void {
     // Strictly only speak when the character is actively present, alive, and interacting with Ahmed!
     if (this.phase !== 'playing' || enemy.hp <= 0 || !this.enemies.includes(enemy)) return;
     if (trigger !== 'encounter' && Math.hypot(enemy.x - this.px, enemy.z - this.pz) > 20) return;
 
-    const text = characterVoices.getReactiveLine(enemy.kind, trigger, powerup);
+    if (!characterVoices.canSpeak(priority)) return;
+    const text = line ?? characterVoices.getReactiveLine(enemy.kind, trigger, powerup);
     if (!text) return;
 
     this.speechBubbles = this.speechBubbles.filter((b) => b.enemyId !== enemy.id);
@@ -1573,7 +1882,7 @@ export class SkylineSparkEngine {
               ? 3.5
               : 3.1;
 
-    this.speechBubbles.push({
+    const bubble: InternalSpeechBubble = {
       id: this.nextEntityId++,
       enemyId: enemy.id,
       speaker: enemy.name,
@@ -1584,9 +1893,13 @@ export class SkylineSparkEngine {
       wz: enemy.z,
       age: 0,
       maxAge: priority ? 3.5 : 2.8,
-    });
+    };
+    this.speechBubbles.push(bubble);
 
-    characterVoices.speakCharacter(enemy.kind, text, synthAudio.isMuted(), priority, enemy.id);
+    // The words stay up for as long as they are being said
+    characterVoices.speakCharacter(enemy.kind, text, synthAudio.isMuted(), priority, enemy.id, (seconds) => {
+      bubble.maxAge = Math.max(bubble.maxAge, bubble.age + seconds + 0.3);
+    });
   }
 
   private updateSpeechBubbles(dt: number): void {
@@ -2046,38 +2359,7 @@ export class SkylineSparkEngine {
     this.px += this.pvx * dt;
     this.pz += this.pvz * dt;
 
-    // Collide with indoor props & locked Blast Doors unless flying over props
-    const playerR = 0.62;
-    if (!isFlying) {
-      for (const ob of this.world.obstacles) {
-        const dx = this.px - ob.x;
-        const dz = this.pz - ob.z;
-        const minR = playerR + ob.r;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < minR * minR && d2 > 0.0001) {
-          const d = Math.sqrt(d2);
-          this.px = ob.x + (dx / d) * minR;
-          this.pz = ob.z + (dz / d) * minR;
-        }
-      }
-    }
-    // Locked Blast Doors always block until the Quick Circuit Switch is flipped!
-    for (const ob of this.world.getDoorCollisionBlockers()) {
-      const dx = this.px - ob.x;
-      const dz = this.pz - ob.z;
-      const minR = playerR + ob.r;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < minR * minR && d2 > 0.0001) {
-        const d = Math.sqrt(d2);
-        this.px = ob.x + (dx / d) * minR;
-        this.pz = ob.z + (dz / d) * minR;
-      }
-    }
-
-    const limitX = this.campaignId === 'tunnel' ? 8.3 : WORLD_HALF_SIZE - 1.6;
-    const limitZ = WORLD_HALF_SIZE - 1.6;
-    this.px = Math.max(-limitX, Math.min(limitX, this.px));
-    this.pz = Math.max(-limitZ, Math.min(limitZ, this.pz));
+    this.keepHeroInBounds();
 
     if (this.slashTimer > 0) {
       this.slashTimer -= dt;
@@ -2086,6 +2368,34 @@ export class SkylineSparkEngine {
     }
 
     this.animateHeroCombat(dt);
+  }
+
+  /** Keeps the hero out of props (unless flying over them), locked blast doors and the outer walls. */
+  private keepHeroInBounds(): void {
+    let spot = { x: this.px, z: this.pz };
+    if (this.activePowerup !== 'flight') spot = pushOutOf(this.world.obstacles, spot.x, spot.z, HERO_RADIUS);
+    // Locked Blast Doors always block until the Quick Circuit Switch is flipped!
+    spot = pushOutOf(this.world.getDoorCollisionBlockers(), spot.x, spot.z, HERO_RADIUS);
+    const limitX = this.campaignId === 'tunnel' ? 8.3 : WORLD_HALF_SIZE - 1.6;
+    const limitZ = WORLD_HALF_SIZE - 1.6;
+    this.px = Math.max(-limitX, Math.min(limitX, spot.x));
+    this.pz = Math.max(-limitZ, Math.min(limitZ, spot.z));
+  }
+
+  /**
+   * Hero and villain are both solid. The hero gives way, being the lighter of the two; when a wall
+   * or prop leaves the hero nowhere to go, the villain is held back instead.
+   */
+  private separateFromHero(e: EnemyEntity): void {
+    const hero = pushOutOf([{ x: e.x, z: e.z, r: e.radius }], this.px, this.pz, HERO_RADIUS);
+    if (hero.x === this.px && hero.z === this.pz) return;
+    this.px = hero.x;
+    this.pz = hero.z;
+    this.keepHeroInBounds();
+    const villain = pushOutOf([{ x: this.px, z: this.pz, r: HERO_RADIUS }], e.x, e.z, e.radius);
+    e.x = villain.x;
+    e.z = villain.z;
+    this.hero.root.position.set(this.px, 0, this.pz);
   }
 
   private autoAimNearest(maxDist: number): void {
@@ -2237,6 +2547,8 @@ export class SkylineSparkEngine {
     if (hitCount > 0) {
       if (isFinisher || isMuscles || isExo) {
         this.hitstopTimer = 0.042;
+        rumble(0.25, 60);
+        this.look?.hit(0.042 * 14);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
       } else {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.13);
@@ -2294,6 +2606,8 @@ export class SkylineSparkEngine {
 
     if (hitList.length > 0) {
       this.hitstopTimer = 0.062;
+      rumble(0.6, 130);
+      this.look?.hit(0.062 * 14);
     }
   }
 
@@ -2307,6 +2621,8 @@ export class SkylineSparkEngine {
     this.addCallout(`+${healAmt} HP`, '#67f3d5', this.px, 2.2, this.pz, 1.05);
 
     this.hitstopTimer = 0.075;
+    rumble(1, 260);
+    this.look?.hit(0.075 * 14);
     this.shakeIntensity = 0.6;
 
     this.spawnShockwave(this.px, this.pz, 0.5, radius, new THREE.Color(0xffc857), 0.54);
@@ -2334,6 +2650,7 @@ export class SkylineSparkEngine {
         const d = Math.hypot(e.x - this.px, e.z - this.pz);
         if (d < e.telegraphRadius + 1.4) {
           e.perfectDodgeAwarded = true;
+          e.guardTimer = 0;
           this.awardPerfectDodge();
           return;
         }
@@ -2388,7 +2705,12 @@ export class SkylineSparkEngine {
     e.vx += (dx / len) * knockback * kbResist;
     e.vz += (dz / len) * knockback * kbResist;
 
-    if ((!e.isFinalBoss && isHeavy && e.state !== 'attack') || (e.state === 'approach' && isHeavy)) {
+    // A heavy hit breaks a villain's stance and cancels the attack, but not twice in a row: mashing
+    // must not lock them down. A perfect dodge opens them up again.
+    const canBreak = e.guardTimer <= 0 && (e.isFinalBoss ? e.state === 'approach' : e.state !== 'attack');
+    if (isHeavy && canBreak) {
+      e.guardTimer = (e.isFinalBoss ? TOUGHNESS.boss : TOUGHNESS.villain).guard;
+      e.followUps = 0;
       e.state = 'stagger';
       e.stateTimer = e.isFinalBoss ? 0.16 : 0.28;
       e.telegraphMesh.visible = false;
@@ -2531,15 +2853,15 @@ export class SkylineSparkEngine {
         );
         this.bannerText = 'SUB-LEVEL HATCH OPEN! JUMPING INTO THE POWER TUNNEL!';
       } else {
-        this.spawnShockwave(22, -21, 0.8, 12.0, new THREE.Color(0x4ee2c0), 0.75);
+        this.spawnShockwave(this.px, this.pz, 0.8, 12.0, new THREE.Color(0x4ee2c0), 0.75);
         this.showStoryBeat(
           'Ahmed',
-          'Springtrap’s stolen cable is severed! Playtime Co. and Freddy Fazbear’s Diner are finally safe!',
+          camp.outro?.text ?? '',
           '#4ee2c0',
           KID_PORTRAIT_URL,
           4.0,
         );
-        this.bannerText = 'POWER GRID SEVERED! FULL STORY CAMPAIGN COMPLETE!';
+        this.bannerText = camp.outro?.banner ?? '';
       }
       this.bannerTimer = 3.2;
     } else {
@@ -2574,6 +2896,7 @@ export class SkylineSparkEngine {
       return;
     }
 
+    rumble(0.8, 180);
     const dmg = this.activePowerup === 'muscles' ? Math.max(4, Math.round(amount * 0.6)) : amount;
 
     if (this.exoShield > 0) {
@@ -2631,6 +2954,7 @@ export class SkylineSparkEngine {
       e.hitFlash = Math.max(0, e.hitFlash - dt * 5.2);
       e.squash = THREE.MathUtils.damp(e.squash, 0, 12, dt);
       e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      e.guardTimer = Math.max(0, e.guardTimer - dt);
 
       const dx = this.px - e.x;
       const dz = this.pz - e.z;
@@ -2657,7 +2981,7 @@ export class SkylineSparkEngine {
           e.vx = THREE.MathUtils.damp(e.vx, tx * e.speed, 6, dt);
           e.vz = THREE.MathUtils.damp(e.vz, tz * e.speed, 6, dt);
           if (e.attackCooldown <= 0 && dist < 12.0) {
-            this.beginEnemyWindup(e, angleToPlayer, 0.56);
+            this.startAttackString(e, angleToPlayer, 0.52);
           }
         } else if (isRusher) {
           if (dist > 4.6) {
@@ -2668,7 +2992,7 @@ export class SkylineSparkEngine {
             e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
           }
           if (e.attackCooldown <= 0 && dist <= 7.8) {
-            this.beginEnemyWindup(e, angleToPlayer, 0.48);
+            this.startAttackString(e, angleToPlayer, 0.46);
           }
         } else {
           const triggerDist = e.isFinalBoss ? 5.6 : 4.5;
@@ -2680,8 +3004,8 @@ export class SkylineSparkEngine {
             e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
           }
           if (e.attackCooldown <= 0 && dist <= triggerDist + (e.isFinalBoss ? 3.2 : 1.8)) {
-            const windup = e.isFinalBoss ? (e.enraged ? 0.58 : 0.72) : 0.68;
-            this.beginEnemyWindup(e, angleToPlayer, windup);
+            const windup = e.isFinalBoss ? (e.enraged ? 0.54 : 0.64) : 0.6;
+            this.startAttackString(e, angleToPlayer, windup);
           }
         }
       } else if (e.state === 'windup') {
@@ -2707,7 +3031,10 @@ export class SkylineSparkEngine {
         if (isRusher && Math.hypot(this.px - e.x, this.pz - e.z) <= e.radius + 1.05) {
           this.damagePlayer(Math.round(13 * e.damageScale), e.x, e.z, false);
         }
-        if (e.stateTimer <= 0) {
+        if (e.stateTimer <= 0 && e.followUps > 0 && dist < e.telegraphRadius + 5) {
+          e.followUps -= 1;
+          this.beginEnemyWindup(e, angleToPlayer, TOUGHNESS.followUpWindup);
+        } else if (e.stateTimer <= 0) {
           e.state = 'recover';
           e.stateTimer = e.isFinalBoss ? (e.enraged ? 0.42 : 0.55) : 0.52;
         }
@@ -2717,11 +3044,13 @@ export class SkylineSparkEngine {
         e.vz = THREE.MathUtils.damp(e.vz, 0, 10, dt);
         if (e.stateTimer <= 0) {
           e.state = 'approach';
-          const baseCd = e.isFinalBoss ? 0.95 : isRanged ? 1.45 : 1.1;
+          const baseCd = e.isFinalBoss ? 0.7 : isRanged ? 1.05 : 0.75;
           e.attackCooldown = e.enraged ? baseCd * 0.7 : baseCd;
         }
       }
 
+      const fromX = e.x;
+      const fromZ = e.z;
       e.x += e.vx * dt;
       e.z += e.vz * dt;
 
@@ -2729,6 +3058,20 @@ export class SkylineSparkEngine {
       const bound = WORLD_HALF_SIZE - e.radius - 1.2;
       e.x = Math.max(-bound, Math.min(bound, e.x));
       e.z = Math.max(-bound, Math.min(bound, e.z));
+      // Props are solid, but a villain wedged between two of them must not be stuck for good
+      if (e.blockedTime < 0) {
+        e.blockedTime = Math.min(0, e.blockedTime + dt);
+      } else {
+        const clear = pushOutOf(this.world.obstacles, e.x, e.z, e.radius);
+        e.x = clear.x;
+        e.z = clear.z;
+        const wanted = Math.hypot(e.vx, e.vz) * dt;
+        const moved = Math.hypot(e.x - fromX, e.z - fromZ);
+        const blocked = e.state === 'approach' && wanted > dt && moved < wanted * 0.4;
+        e.blockedTime = blocked ? e.blockedTime + dt : 0;
+        if (e.blockedTime > 0.5) e.blockedTime = -1.2;
+      }
+      this.separateFromHero(e);
 
       // Update 3D enemy rig
       e.rig.root.position.set(e.x, 0, e.z);
@@ -2829,6 +3172,13 @@ export class SkylineSparkEngine {
         e.rig.primaryMat.emissiveIntensity = 0;
       }
     }
+  }
+
+  /** Below half health every villain attacks twice in a row, and an enraged boss three times. */
+  private startAttackString(e: EnemyEntity, angle: number, windup: number): void {
+    const hurt = e.hp <= e.maxHp * 0.5;
+    e.followUps = e.isFinalBoss ? (e.enraged ? 2 : 1) : hurt ? 1 : 0;
+    this.beginEnemyWindup(e, angle, windup);
   }
 
   private beginEnemyWindup(e: EnemyEntity, angle: number, duration: number): void {
@@ -3499,6 +3849,19 @@ export class SkylineSparkEngine {
     this.world.updateInteractiveProps(dt, t);
   }
 
+  private applyProjection(aspect: number): void {
+    const { camera } = this;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.aspect = aspect;
+    } else {
+      camera.left = (-this.camFrustum * aspect) / 2;
+      camera.right = (this.camFrustum * aspect) / 2;
+      camera.top = this.camFrustum / 2;
+      camera.bottom = -this.camFrustum / 2;
+    }
+    camera.updateProjectionMatrix();
+  }
+
   private updateCamera(dt: number): void {
     let targetFrustum = 15.8;
     if (this.phase === 'title') {
@@ -3526,11 +3889,27 @@ export class SkylineSparkEngine {
       _v3.set(this.px * (this.campaignId === 'tunnel' ? 0.55 : 1), 0.9 + this.py * 0.4, this.pz + tunnelLookAheadZ);
     }
 
+    if (this.look && this.phase === 'playing' && this.campaignId !== 'tunnel') {
+      // Closer than classic; in a duel, frame both fighters and tighten as they meet
+      targetFrustum *= 0.8;
+      const foe = this.enemies[0];
+      if (foe) {
+        const gap = Math.hypot(foe.x - this.px, foe.z - this.pz);
+        const pull = gap < 14 ? 0.4 : 0;
+        _v3.x += (foe.x - this.px) * pull;
+        _v3.z += (foe.z - this.pz) * pull;
+        _v3.y += 0.9;
+        targetFrustum = THREE.MathUtils.clamp(9.8 + gap * 0.5, 10.6, targetFrustum + 1);
+      }
+      if (this.hitstopTimer > 0) targetFrustum *= 0.86;
+    }
+
     this.camFocus.x = THREE.MathUtils.damp(this.camFocus.x, _v3.x, 7.2, dt);
     this.camFocus.y = THREE.MathUtils.damp(this.camFocus.y, _v3.y, 7.2, dt);
     this.camFocus.z = THREE.MathUtils.damp(this.camFocus.z, _v3.z, 7.2, dt);
 
-    this.keyLight.position.set(this.camFocus.x + 16, 22, this.camFocus.z + 14);
+    if (this.look) this.keyLight.position.set(this.camFocus.x - 10, 20, this.camFocus.z + 14);
+    else this.keyLight.position.set(this.camFocus.x + 16, 22, this.camFocus.z + 14);
     this.keyLight.target.position.set(this.camFocus.x, 0, this.camFocus.z);
     this.keyLight.target.updateMatrixWorld();
 
@@ -3540,11 +3919,7 @@ export class SkylineSparkEngine {
       const w = this.container.clientWidth || window.innerWidth;
       const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
       const aspect = w / h;
-      this.camera.left = (-this.camFrustum * aspect) / 2;
-      this.camera.right = (this.camFrustum * aspect) / 2;
-      this.camera.top = this.camFrustum / 2;
-      this.camera.bottom = -this.camFrustum / 2;
-      this.camera.updateProjectionMatrix();
+      this.applyProjection(aspect);
     }
 
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.9);
@@ -3552,11 +3927,16 @@ export class SkylineSparkEngine {
     const sy = (Math.random() - 0.5) * this.shakeIntensity * 1.0;
 
     const orbitOffset = this.phase === 'title' ? Math.sin(this.elapsed * 0.25) * 2.0 : 0;
-    this.camera.position.set(
-      this.camFocus.x + 18 + orbitOffset + sx,
-      this.camFocus.y + 16.5 + sy,
-      this.camFocus.z + 18 - orbitOffset * 0.7,
-    );
+    const rise = this.lookMode === 'realistic' ? 12.2 : this.look ? 14 : 16.5;
+    _v1.set(18 + orbitOffset, rise, 18 - orbitOffset * 0.7);
+    // A real lens stands back until the frame is as tall as the flat camera's
+    if (this.lookMode === 'realistic') {
+      this.focusDistance = this.camFrustum / (2 * Math.tan(THREE.MathUtils.degToRad(LENS_FOV / 2)));
+      _v1.setLength(this.focusDistance);
+    }
+    this.camera.position.copy(this.camFocus).add(_v1);
+    this.camera.position.x += sx;
+    this.camera.position.y += sy;
     this.camera.lookAt(this.camFocus);
   }
 
@@ -3693,6 +4073,8 @@ export class SkylineSparkEngine {
       dashCooldownRatio: Math.max(0, Math.min(1, this.dashCooldown / dashCdMax)),
       heavyCooldownRatio: Math.max(0, Math.min(1, this.heavyCooldown / 0.95)),
       bosses,
+      bag: { ...this.bag },
+      bagCursor: this.bagCursor,
       activePowerup: this.activePowerup,
       powerupRemaining: Math.ceil(this.powerupTimer),
       powerupRatio:
@@ -3783,8 +4165,14 @@ export class SkylineSparkEngine {
     const dt = Math.min((now - this.lastTime) / 1000, 0.05);
     this.lastTime = now;
 
+    this.readGamepad();
     this.stepSimulation(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.look) {
+      this.lobbySet?.update(dt, this.campaignId === 'poppy', this.encounterIndex === 0, this.world.obstacles);
+      this.look.render(dt, this.elapsed, this.focusDistance);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     this.hudEmitAccum += dt;
     if (this.hudEmitAccum >= 0.05) {
@@ -3817,6 +4205,9 @@ export class SkylineSparkEngine {
     this.clearEnemies();
     this.clearPickups();
     this.hero.dispose();
+    this.lobbySet?.dispose();
+    this.look?.dispose();
+    this.windowPattern?.dispose();
     this.world.dispose();
     this.textures.dispose();
     this.envTexture?.dispose();
@@ -3826,6 +4217,38 @@ export class SkylineSparkEngine {
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
+}
+
+const HERO_RADIUS = 0.62;
+const LATE_START_COINS = 150;
+
+/** How hard the fights are. `hp` and `damage` multiply the numbers in the campaign catalog. */
+const TOUGHNESS = {
+  villain: { hp: 1.6, damage: 1.2, guard: 3 },
+  boss: { hp: 1.8, damage: 1.2, guard: 5 },
+  /** Warning before each extra attack in a string: long enough to walk or dash clear. */
+  followUpWindup: 0.5,
+  hpPerAct: 0.2,
+};
+
+/** Moves a circle at (x, z) to the edge of any circle it overlaps. */
+function pushOutOf(
+  blockers: readonly { x: number; z: number; r: number }[],
+  x: number,
+  z: number,
+  radius: number
+): { x: number; z: number } {
+  for (const b of blockers) {
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const reach = radius + b.r;
+    const d = Math.hypot(dx, dz);
+    if (d >= reach) continue;
+    // Exactly on top of each other there is no direction to go, so pick one
+    x = b.x + (d > 0.001 ? dx / d : 0) * reach;
+    z = b.z + (d > 0.001 ? dz / d : 1) * reach;
+  }
+  return { x, z };
 }
 
 function dampAngle(current: number, target: number, lambda: number, dt: number): number {

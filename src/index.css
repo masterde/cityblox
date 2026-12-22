@@ -59,3 +59,9 @@
     animation: none;
   }
 }
+
+/* The control a game controller is on must be obvious from across a room */
+.using-pad [data-menu] button:focus {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+}

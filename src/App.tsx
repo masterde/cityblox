@@ -7,14 +7,18 @@ import { synthAudio } from './game/audio';
 import { SkylineSparkEngine } from './game/engine';
 import {
   CAMPAIGN_CATALOG,
+  CAMPAIGN_CHAPTER_ORDER,
   CampaignId,
+  createEmptyBag,
   getComboTier,
   HERO_PRESETS,
   HeroCustomization,
   HudSnapshot,
   INITIAL_UPGRADE_LEVELS,
+  PowerupType,
   UpgradeId,
 } from './game/types';
+import { useGamepad } from './hooks/useGamepad';
 import { characterVoices } from './game/voices';
 
 const HERO_STORAGE_KEY = 'cityblox_hero_v1';
@@ -42,7 +46,7 @@ const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   campaignId: 'poppy',
   chapterNumber: 1,
-  totalChapters: 3,
+  totalChapters: CAMPAIGN_CHAPTER_ORDER.length,
   campaignTitle: DEFAULT_CAMPAIGN.title,
   venueName: DEFAULT_CAMPAIGN.venueName,
   completedCampaigns: [],
@@ -60,6 +64,8 @@ const INITIAL_HUD: HudSnapshot = {
   dashCooldownRatio: 0,
   heavyCooldownRatio: 0,
   bosses: [],
+  bag: createEmptyBag(),
+  bagCursor: 0,
   activePowerup: null,
   powerupRemaining: 0,
   powerupRatio: 0,
@@ -161,8 +167,11 @@ export default function App() {
     }
   }, [hud.campaignId, hud.phase]);
 
+  const handleRetryFight = useCallback(() => {
+    engineRef.current?.retryFight();
+  }, []);
+
   const handleNextChapter = useCallback(() => {
-    setSelectedCampaign('fnaf');
     engineRef.current?.advanceToNextChapter();
   }, []);
 
@@ -181,8 +190,16 @@ export default function App() {
   const handleReturnTitle = useCallback(() => {
     setCustomizerOpen(false);
     engineRef.current?.setCustomizingFocus(false);
+    // The menu opens on the act just played
+    setSelectedCampaign(hud.campaignId);
     engineRef.current?.returnToTitle();
-  }, []);
+  }, [hud.campaignId]);
+
+  const pad = useGamepad(() => {
+    if (customizerOpen) handleToggleCustomizer();
+    else if (hud.phase === 'paused') handlePause();
+    else if (hud.phase === 'upgrade') handleCloseWorkshop();
+  });
 
   const handleBuyUpgrade = useCallback((id: UpgradeId) => {
     engineRef.current?.buyUpgrade(id);
@@ -194,6 +211,10 @@ export default function App() {
 
   const handleTouchAction = useCallback((action: 'light' | 'heavy' | 'dash' | 'nova') => {
     engineRef.current?.triggerTouchAction(action);
+  }, []);
+
+  const handleUsePowerup = useCallback((type: PowerupType) => {
+    engineRef.current?.useBagPowerup(type);
   }, []);
 
   const handleAnalogMove = useCallback((x: number, y: number) => {
@@ -245,11 +266,13 @@ export default function App() {
           hero={hero}
           muted={muted}
           showTouchControls={showTouchControls}
+          pad={pad}
           onToggleTouchControls={handleToggleTouchControls}
           onToggleMute={handleToggleMute}
           onPause={handlePause}
           onOpenWorkshop={handleOpenWorkshop}
           onTouchAction={handleTouchAction}
+          onUsePowerup={handleUsePowerup}
           onAnalogMove={handleAnalogMove}
         />
       )}
@@ -271,6 +294,7 @@ export default function App() {
         heroName={hero.name}
         onResume={handlePause}
         onNextChapter={handleNextChapter}
+        onRetryFight={handleRetryFight}
         onRestart={handleRetryCampaign}
         onTitle={handleReturnTitle}
       />

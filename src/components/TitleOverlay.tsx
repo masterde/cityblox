@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { Check, Factory, Play, Skull, Store, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Building2, Check, Factory, FerrisWheel, LucideIcon, Play, Store, Volume2, VolumeX, Zap } from 'lucide-react';
 import {
   CAMPAIGN_CATALOG,
+  CAMPAIGN_CHAPTER_ORDER,
   CampaignId,
   HeroCustomization,
   KID_PORTRAIT_URL,
-  PROTOTYPE_PORTRAIT_URL,
-  SPRINGTRAP_PORTRAIT_URL,
 } from '../game/types';
 import { HeroCustomizerDock } from './HeroCustomizerDock';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -25,7 +24,13 @@ interface TitleOverlayProps {
   onStart: () => void;
 }
 
-const CAMPAIGN_ORDER: CampaignId[] = ['poppy', 'fnaf'];
+const ACT_ICONS: Record<CampaignId, LucideIcon> = {
+  poppy: Factory,
+  tunnel: Zap,
+  fnaf: Store,
+  carnival: FerrisWheel,
+  downtown: Building2,
+};
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hero,
@@ -44,9 +49,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const currentCampaign = CAMPAIGN_CATALOG[selectedCampaign];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
+    <div data-menu className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       <div
-        className="pointer-events-none fixed inset-y-0 left-0 w-[72vw] max-w-[820px]"
+        className="pointer-events-none fixed inset-y-0 left-0 w-[72vw] max-w-[820px] max-sm:w-[150vw]"
         style={{
           background:
             'linear-gradient(90deg, rgba(10,13,26,0.95) 0%, rgba(10,13,26,0.82) 64%, rgba(10,13,26,0) 100%)',
@@ -56,12 +61,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       {/* Top Bar */}
       <div className="relative z-10 flex items-center justify-between gap-3 px-5 pt-4 sm:px-6">
         <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#d4def2]">
-          <span>Continuous 3-Act Campaign</span>
-          <span aria-hidden="true">·</span>
-          <span>Live Chases &amp; 1-on-1 Duels</span>
+          <span className="max-sm:hidden">{CAMPAIGN_CHAPTER_ORDER.length}-Act Campaign</span>
+          <span aria-hidden="true" className="max-sm:hidden">·</span>
+          <span className="max-sm:hidden">Live Chases &amp; 1-on-1 Duels</span>
           {highScore > 0 && (
             <>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true" className="max-sm:hidden">·</span>
               <span className="font-mono-num text-[#ffc857]">
                 Best {highScore.toLocaleString()}
               </span>
@@ -82,7 +87,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
       </div>
 
-      {/* Main Title Lockup + 2 Separate Themed Campaign Selector */}
+      {/* Title and act picker */}
       {!customizerOpen && (
         <div className="relative z-10 my-auto max-w-2xl px-6 sm:px-12 pb-8">
           <div className="mb-3.5 flex items-center gap-3.5">
@@ -131,118 +136,64 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </h1>
 
           <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-[#dbe4f3]">
-            Follow a hijacked high-voltage cable in one nonstop 3-Act adventure! Fight through
-            Playtime Co. Toy Factory to stop The Prototype, sprint the collapsing Secret
-            Underground Power Tunnel, and burst into Freddy Fazbear&apos;s Diner to defeat Springtrap.
+            Something is stealing the city&apos;s power. Follow the cable through a toy factory, a
+            diner and a midnight carnival, all the way back to your own streets.
           </p>
 
-          {/* Unified 3-Act Story Campaign Roadmap */}
+          {/* Act picker */}
           <div className="pointer-events-auto mt-4">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-[#b2c2db]">
+            <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[#b2c2db]">
+              <span>Choose where to start</span>
               <span>
-                3-ACT STORY CAMPAIGN (
-                {completedCampaigns.filter((c) => c === 'poppy' || c === 'fnaf').length}/2 VENUES
-                CLEARED)
-              </span>
-              <span style={{ color: currentCampaign.accentColor }}>
-                Act {currentCampaign.chapterNumber} · {currentCampaign.encounters.length} 1-on-1 Fights
+                {completedCampaigns.length} of {CAMPAIGN_CHAPTER_ORDER.length} acts cleared
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {CAMPAIGN_ORDER.map((id) => {
+            <div role="group" aria-label="Acts" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {CAMPAIGN_CHAPTER_ORDER.map((id) => {
                 const camp = CAMPAIGN_CATALOG[id];
                 const active = id === selectedCampaign;
-                const cleared = completedCampaigns.includes(id);
-                const bossPortrait = id === 'poppy' ? PROTOTYPE_PORTRAIT_URL : SPRINGTRAP_PORTRAIT_URL;
-
+                const Icon = ACT_ICONS[id];
+                const isEscape = id === 'tunnel';
                 return (
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onSelectCampaign(id)}
-                    className={`group relative flex flex-col justify-between rounded-xl border-2 p-3.5 text-left transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#171e35]/96 text-white'
-                        : 'border-white/14 bg-[#0f1322]/90 text-[#b4c2d8] hover:border-white/38 hover:text-white'
+                    className={`flex min-h-14 items-center gap-3 rounded-xl border-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+                      active ? 'bg-[#171e35]/96' : 'border-white/14 bg-[#0f1322]/90 hover:border-white/38'
                     }`}
                     style={active ? { borderColor: camp.accentColor } : undefined}
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          {id === 'poppy' ? (
-                            <Factory className="h-4 w-4 shrink-0" style={{ color: camp.accentColor }} />
-                          ) : (
-                            <Store className="h-4 w-4 shrink-0" style={{ color: camp.accentColor }} />
-                          )}
-                          <span
-                            className="font-display text-sm font-extrabold"
-                            style={{ color: active ? camp.accentColor : '#f1f5f9' }}
-                          >
-                            Act {camp.chapterNumber} · {camp.title}
-                          </span>
-                        </div>
-                        {cleared && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4ee2c0]">
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Cleared</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="mt-1 text-xs font-bold text-white">{camp.venueName}</div>
-                      <p className="mt-1 text-[11px] leading-snug text-[#cbd5e1] line-clamp-2">
-                        {camp.subtitle}
-                      </p>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={bossPortrait}
-                          alt={camp.finalBossName}
-                          className="h-7 w-7 shrink-0 rounded-md border border-white/20 bg-[#090b12] object-cover"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1 text-[10px] font-bold text-[#94a3b8]">
-                            <Skull className="h-3 w-3 text-[#ff4d6d]" />
-                            <span>FINAL BOSS</span>
-                          </div>
-                          <div className="truncate text-xs font-extrabold text-white">
-                            {camp.finalBossName}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="font-mono-num shrink-0 text-[11px] font-bold text-[#ffc857]">
-                        {camp.encounters.length} Fights
+                    <Icon className="h-5 w-5 shrink-0" style={{ color: camp.accentColor }} aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-display text-sm font-extrabold text-white">
+                        Act {camp.chapterNumber} · {camp.title}
                       </span>
-                    </div>
+                      <span className="block truncate text-xs text-[#cbd5e1]">
+                        {isEscape ? 'Escape run' : `${camp.encounters.length} fights`} · {camp.finalBossName}
+                      </span>
+                    </span>
+                    {completedCampaigns.includes(id) && (
+                      <Check className="h-4 w-4 shrink-0 text-[#4ee2c0]" aria-label="Cleared" />
+                    )}
                   </button>
                 );
               })}
-            </div>
-            {/* Act 2 Underground Tunnel Bridge Strip */}
-            <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-[#f59e0b]/40 bg-[#1a1524]/92 px-3 py-1.5 text-[11px] text-[#fde68a]">
-              <Zap className="h-3.5 w-3.5 text-[#f59e0b] shrink-0 fill-current" aria-hidden="true" />
-              <span>
-                <strong className="font-display text-white">Act 2 Bridge:</strong> Secret Underground
-                Power Tunnel connects Lab 1006 directly into Freddy&apos;s Basement with zero loading stops.
-              </span>
             </div>
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               type="button"
+              data-menu-default
               onClick={onStart}
               className="pointer-events-auto inline-flex items-center gap-2.5 rounded-lg bg-[#ff4d6d] px-7 py-3 font-display text-base font-bold text-white shadow-lg transition-transform hover:bg-[#ff6581] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-4 w-4 fill-current" />
               <span>
-                {currentCampaign.chapterNumber === 1
-                  ? 'Start Full Story Campaign (Acts 1 → 3)'
-                  : `Start from Act ${currentCampaign.chapterNumber}: Freddy's Diner`}
+                {currentCampaign.chapterNumber === 1 ? 'Start the Story' : `Start from Act ${currentCampaign.chapterNumber}`}
               </span>
             </button>
 
@@ -256,17 +207,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
 
           <p className="mt-3.5 text-xs text-[#94a3b8]">
-            iPad Thumbstick + Buttons · Or WASD Move · J Strike · K Smash · Space Dash · Q Nova · U Workshop
+            Play with touch, a game controller, or the keyboard: WASD Move · J Strike · K Smash · Space Dash · Q Nova · 1–5 Bag
           </p>
         </div>
       )}
 
-      <HeroCustomizerDock
-        hero={hero}
-        onChange={onHeroChange}
-        open={customizerOpen}
-        onToggleOpen={onToggleCustomizer}
-      />
+      {customizerOpen && (
+        <HeroCustomizerDock hero={hero} onChange={onHeroChange} open onToggleOpen={onToggleCustomizer} />
+      )}
     </div>
   );
 };
